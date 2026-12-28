@@ -1,61 +1,82 @@
 # BullCase
 
-Warnings Bullcase hasnt been updated and many features no longer work
+Type in a US-listed company and get an analysis built from its SEC filings: ten years of financials, a bear/base/bull fair-value range, close peers, earnings, news, filings and disclosed risks. It runs on your own computer, with no account and no API key.
 
-BullCase is a transparent equity-research terminal. Enter a US-listed ticker and the application retrieves SEC Company Facts, normalizes annual financial statements, calculates key metrics, runs a multi-method valuation, applies a dynamic margin of safety, and produces a reproducible 0 to 100 attractiveness score.
+## Run it
 
-## Repository architecture
+You need [Node.js](https://nodejs.org) 22.13 or newer.
 
-- `sites-app/` is the canonical full-stack application and the only production deployment target. It contains the Cloudflare Worker, API routes, D1 schema and migrations, server-side analysis engine, tests, and hosting configuration.
-- `frontend/` contains the shared React interface and browser-side financial utilities used directly by `sites-app/`. It also remains an isolated UI test and type-check surface.
+```text
+npm install
+npm run dev
+```
 
-The production application is hosted from `sites-app/` through OpenAI Sites. Financial algorithms should not be moved between these areas without running the frozen financial regression suite.
+Open http://localhost:3000.
 
-See [`docs/architecture-and-operations.md`](docs/architecture-and-operations.md) for the production request flow, provider responsibilities, cache policy, database model, environment variables, rate limits, deployment process, and known limitations.
+### Turn on risk factors
 
-The original standalone Python backend was removed after its routes, fallback data, and financial functions were verified as obsolete relative to the production engine. Its history remains recoverable through Git.
+The SEC only sends filing documents to apps that give a contact email. Everything except the Risks page works without one. To add yours:
 
-## What works in this milestone
+```text
+npm run setup
+```
 
-- SEC ticker resolution, Company Facts ingestion and recent 10-K, 10-Q and 8-K links
-- SEC-wide ticker and company autocomplete with exchange-aware stable issuer, security and listing IDs
-- Delayed quote retrieval from Nasdaq's public market activity service
-- D1-backed analysis, market-data, and reference caches in the production application
-- Five-year annual statement normalization with metric-level provenance
-- Revenue, earnings, cash flow, margins, ROIC, ROE, leverage, dilution, buyback and valuation metrics
-- Bear, Base and Bull DCF cases with editable assumptions
-- Comparable, growth-adjusted and normalized-multiple valuation methods
-- Reverse DCF implied growth
-- Dynamic Buy Target margin of safety
-- Eight-category BullCase Score with visible formulas and weights
-- Professional responsive terminal with Overview, Financials, Valuation, Buy Target, Comps, Earnings, Filings, Risks and AI Research areas
-- Offline SEC-derived fallback snapshots for AAPL, NVDA and COST
+It is saved in `sites-app/.env`, which git ignores, and sent only to sec.gov. Restart the app afterwards.
 
-## Local setup
+### Ask questions with AI (optional)
 
-1. Use Node.js 22.13 or newer.
-2. From `sites-app`, run `npm install`.
-3. Run `npm run dev` and open the local address it prints.
+The AI Research page answers questions using only the company's SEC data. Add your own OpenRouter, Groq or Google AI Studio key on that page. No LLM is used for scores or valuations.
 
-The local application uses the same Vinext routes and Worker structure as production. The D1 binding is simulated locally from a private `sites-app/.openai/hosting.json` when present, otherwise it uses the public fallback.
+## What's on each page
 
-The shared UI can be checked independently from `frontend` with `npm test`, `npm run typecheck`, and `npm run build`.
+| Page | What it shows |
+| --- | --- |
+| Overview | Fair value against today's price, share price chart, key numbers, growth and the BullCase score |
+| Financials | Income statement, margins, cash flow and balance sheet, annual or quarterly |
+| Valuation | An earnings-multiple model with your own bear, base and bull assumptions |
+| Price range | The blended fair value, its four methods and an entry price at a discount you pick |
+| Peers | Close competitors side by side, and why each was chosen |
+| Earnings | Earnings per share history and analyst estimates when Nasdaq provides them |
+| News, Filings, Risks | Recent stories, original SEC documents and the risk factors the company disclosed |
+
+Your watchlist, theme and valuation assumptions are saved in your browser.
+
+## Where the data comes from
+
+- **SEC EDGAR**: company search, financial statements, filings and risk factors.
+- **Yahoo Finance**: delayed quotes, price history, sectors, market overview and news.
+- **Wikipedia**: company descriptions.
+- **Google News and the Federal Reserve**: industry and policy news.
+- **Nasdaq**: analyst estimates. Its service is often unreachable, and the app then says estimates are unavailable.
+
+These are free public services that can change or go down. When one does, the app marks that part as unavailable instead of filling in a guess.
+
+## Repository layout
+
+- `sites-app/`: the app itself (Vinext pages, API routes, Cloudflare Worker, local D1 database, analysis engine and tests).
+- `frontend/`: the shared React interface and browser-side financial utilities that `sites-app/` uses.
+
+See [`docs/architecture-and-operations.md`](docs/architecture-and-operations.md) for request flow, caching, rate limits and deployment.
 
 ## Accuracy and provenance
 
-SEC values are selected from annual 10-K facts, de-duplicated by fiscal year, and retain taxonomy tag, filing date, accession number and source URL. Free cash flow and diluted EPS are derived with explicit formulas. If live SEC or delayed quote retrieval fails, the app clearly labels and dates its fallback snapshots.
+SEC values are selected from annual 10-K facts, de-duplicated by fiscal year, and retain taxonomy tag, filing date, accession number and source URL. Free cash flow and diluted EPS are derived with explicit formulas.
 
-Comparable companies are selected dynamically from reviewed relationships, Nasdaq candidates, company descriptions, filing context, business-model overlap, and size relevance. Every selected peer carries its score factors and evidence metadata. The relevance floor permits fewer peers rather than padding the result with unrelated companies.
+Comparable companies are selected dynamically from reviewed relationships, industry candidates, company descriptions, filing context, business-model overlap, and size relevance. Every selected peer carries its score factors and evidence metadata. The relevance floor permits fewer peers rather than padding the result with unrelated companies.
 
 ## Methodology
 
 The blended fair value is 55% DCF, 20% peer P/E, 15% growth-adjusted P/E and 10% normalized P/E. The score weights are valuation 30%, quality 20%, growth 15%, financial strength 10%, capital allocation 10%, earnings quality 5%, momentum 5% and risk 5%.
 
-AI research is scaffolded but intentionally disabled until a provider and filing citation index are configured. No LLM is used for numerical scores or valuation outputs.
-
 ## Tests
 
-From `sites-app`, run `npm run typecheck`, `npm run lint`, and `npm test`. The test command runs the production build before the hosted regression suite, including frozen representative-company financial outputs. From `frontend`, run `npm run lint`, `npm test`, `npm run typecheck`, and `npm run build` for the shared interface and browser-side financial utilities.
+```text
+npm run typecheck
+npm run lint
+npm test
+```
+
+These cover both packages. `npm test` runs a production build first, then the full suite, including frozen financial results for representative companies.
 
 ## Disclaimer
 

@@ -30,6 +30,7 @@ The principal API routes are:
 - `GET /api/v1/companies/:ticker/analysis`: full analysis or a deferred `view` such as `overview`, `comps`, `news`, or `risks`.
 - `POST /api/v1/companies/:ticker/analysis`: explicit manual refresh; refresh through a GET query parameter is rejected.
 - `POST /api/v1/companies/:ticker/valuation`: recalculation with bounded, validated assumptions; responses are not cached.
+- `GET /api/v1/market`: index levels and the day's movers for the home page.
 - `GET /api/v1/companies/:ticker/price-history?range=...`: delayed `1d`, `1y`, `5y`, or `max` price history.
 
 ## Runtime and providers
@@ -38,9 +39,10 @@ Production runs as a Vinext application in a Cloudflare Worker deployed through 
 
 | Provider | Current responsibility | Failure behavior |
 | --- | --- | --- |
-| SEC EDGAR | ticker/CIK identity, Company Facts, submissions, filings, risk text, and financial fingerprints | Use compatible stale normalized data when available; AAPL, NVDA, and COST also have dated bundled SEC-derived fallbacks. |
-| Nasdaq | delayed quotes, company profiles, analyst consensus, stock universe, company news, and one-year history | Use component/reference cache or mark the optional component unavailable. |
-| Yahoo Finance | intraday, five-year, and maximum price history plus company news | Use cached history/news when available or return a safe provider error. |
+| SEC EDGAR | ticker/CIK identity, Company Facts, submissions, filings, risk text, and financial fingerprints | Use compatible stale normalized data when available. |
+| Nasdaq | analyst consensus and supplementary news; often unreachable | A circuit breaker skips it after failures and the optional component is marked unavailable. |
+| Yahoo Finance | delayed quotes, all price history, sectors, peer candidates, market overview and company news | Use cached history/news when available or return a safe provider error. |
+| Wikipedia | company descriptions | Omit the description. |
 | Google News RSS | industry news | Omit the failed source while preserving successful company, filing, and other news sources. |
 
 Provider transport uses bounded timeouts, structured internal errors, safe public error messages, and no automatic retries by default. The lack of automatic retries prevents one upstream outage from multiplying external traffic. SEC requests are additionally paced across instances when D1 is available.
@@ -97,11 +99,11 @@ Concurrent cold requests for the same analysis share a lease and short-lived bui
 
 ## Local development
 
-Use Node.js 22.13 or newer.
+Use Node.js 22.13 or newer, from the repository root. The repo is one npm workspace with a single root lockfile.
 
 ```text
-cd sites-app
 npm install
+npm run setup   # optional: SEC contact email, needed for risk factors
 npm run dev
 ```
 
@@ -111,7 +113,7 @@ Copy `sites-app/.env.example` to `sites-app/.env` only when overrides are needed
 
 | Variable | Purpose | Required behavior |
 | --- | --- | --- |
-| `SEC_USER_AGENT` | Contact-identifying header sent to SEC APIs | Replace the example address with a real monitored contact before sustained automated use. |
+| `SEC_USER_AGENT` | Contact-identifying header sent to SEC APIs | Set by `npm run setup`. Without a contact, `www.sec.gov` refuses filing documents, so risk factors are unavailable; financials and search still work. |
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin for social metadata | Optional locally; set to the intended trusted production origin when it differs from the default. |
 | `NEXT_PUBLIC_API_URL` | Browser API base used by shared frontend helpers | Optional; defaults to same-origin `/api/v1`. |
 | `API_PROXY_URL` | API origin for the isolated `frontend/` Next.js harness | Optional and not used by the production Sites application. |
@@ -120,7 +122,7 @@ After a schema change, run `npm run db:generate`, inspect the generated SQL and 
 
 ## Testing and CI
 
-The production validation gate runs from `sites-app/`:
+The validation gate runs from the repository root and covers both packages:
 
 ```text
 npm run typecheck
@@ -131,15 +133,6 @@ npm test
 `npm test` runs the production build before the complete hosted suite. Financial regressions use frozen inputs under `sites-app/tests/fixtures/financial-baseline/`; an intentional numerical correction requires separately documented expected-output changes.
 
 The hosted tests are split into `test:unit`, `test:integration`, `test:api`, and `test:performance` scripts so focused checks can run independently while `npm test` remains the complete gate.
-
-Shared-interface changes must also run from `frontend/`:
-
-```text
-npm run lint
-npm test
-npm run typecheck
-npm run build
-```
 
 `.github/workflows/ci.yml` runs the production gate with `npm ci` on pushes and pull requests. CI does not deploy.
 
