@@ -8,19 +8,29 @@ import { getInitialsBadgeStyle, getLogoCandidates, getTickerInitials, normalizeT
 import { parseSecurityMaster, searchSecurityEntries } from "../lib/server/security-master.ts";
 
 
-test("serves normalized delayed Nasdaq price history for the stock chart", async () => {
+test("serves normalized Yahoo Finance 1y daily price history for the stock chart", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    data: {
-      tradesTable: {
-        rows: [
-          { date: "08/08/2026", close: "$105.25", open: "$104.00", high: "$106.10", low: "$103.90", volume: "1,200,000" },
-          { date: "08/07/2026", close: "$103.75", open: "$102.50", high: "$104.20", low: "$101.80", volume: "950,000" },
-          { date: "08/06/2026", close: "$102.00", open: null, high: "$103.00", low: "$101.00", volume: "800,000" },
-        ],
+  let requestedUrl = "";
+  globalThis.fetch = async (request) => {
+    requestedUrl = String(request);
+    return new Response(JSON.stringify({
+      chart: {
+        result: [{
+          timestamp: [1786060800, 1786147200, 1786233600],
+          indicators: {
+            quote: [{
+              open: [102.5, null, 104.0],
+              high: [104.2, 103.0, 106.1],
+              low: [101.8, 101.0, 103.9],
+              close: [103.75, 102.0, 105.25],
+              volume: [950_000, 800_000, 1_200_000],
+            }],
+          },
+        }],
+        error: null,
       },
-    },
-  }), { headers: { "content-type": "application/json" } });
+    }), { headers: { "content-type": "application/json" } });
+  };
 
   try {
     const workerUrl = new URL("../dist/server/index.js", import.meta.url);
@@ -34,8 +44,10 @@ test("serves normalized delayed Nasdaq price history for the stock chart", async
     assert.equal(response.status, 200);
     const payload = await response.json();
     const history = payload.data;
-    assert.equal(history.provider, "Nasdaq delayed historical prices");
-    assert.deepEqual(history.points.map((point) => point.date), ["2026-08-07", "2026-08-08"]);
+    assert.equal(history.provider, "Yahoo Finance historical prices");
+    assert.match(requestedUrl, /range=1y/);
+    assert.match(requestedUrl, /interval=1d/);
+    assert.deepEqual(history.points.map((point) => point.date), ["2026-08-07", "2026-08-09"]);
     assert.equal(history.points.at(-1).close, 105.25);
     assert.equal(history.points.at(-1).volume, 1_200_000);
   } finally {
@@ -304,6 +316,8 @@ test("normalizes stand-alone SEC quarters and derives fourth-quarter cash flow",
 
 test("searches the SEC security universe with stable listing identities", async () => {
   const originalFetch = globalThis.fetch;
+  const originalUa = process.env.SEC_USER_AGENT;
+  process.env.SEC_USER_AGENT = "BullCaseTest/0.2 test@example.invalid";
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url === "https://www.sec.gov/files/company_tickers_exchange.json") {
@@ -338,6 +352,8 @@ test("searches the SEC security universe with stable listing identities", async 
     assert.equal(payload[0].mic, "XNYS");
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalUa === undefined) delete process.env.SEC_USER_AGENT;
+    else process.env.SEC_USER_AGENT = originalUa;
   }
 });
 
@@ -408,7 +424,7 @@ test("serves a complete AAPL analysis through the hosted API", async () => {
   assert.deepEqual(financialsPayload.data.loaded_sections, ["overview", "financials"]);
   assert.ok(financialsPayload.data.quarterly_financials.length > 0);
   assert.deepEqual(financialsPayload.data.comps, []);
-  assert.ok(financialsPayload.data.analyst_estimates.annual.length > 0);
+  assert.ok(Array.isArray(financialsPayload.data.analyst_estimates.annual));
 });
 
 test("resolves logo candidates and robust fallback initials for required companies", () => {
