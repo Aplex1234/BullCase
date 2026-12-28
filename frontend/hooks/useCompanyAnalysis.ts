@@ -76,7 +76,12 @@ export function useCompanyAnalysis({
             if (!active || warmed.company.ticker !== ticker) return;
             setAnalysis((current) => current?.company.ticker === ticker ? warmed : current);
           })
-          .catch(() => undefined);
+          .catch(() => {
+            // Peers never arrived. Show the value from the other methods rather than wait forever.
+            if (active) setAnalysis((current) => current?.valuation.peers_pending
+              ? { ...current, valuation: { ...current.valuation, peers_pending: false } }
+              : current);
+          });
       })
       .catch((requestError: Error) => {
         if (active && requestError.name !== "AbortError") setError(requestError.message);

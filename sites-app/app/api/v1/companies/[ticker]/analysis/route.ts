@@ -3,6 +3,7 @@ import type { AnalysisSection } from "@/lib/types";
 import {
   acquireCacheRefreshLease,
   acquireRefreshLease,
+  hasCachedAnalysis,
   readCachedAnalysis,
   recordCompanyViewInBackground,
   recordRefreshFailure,
@@ -12,6 +13,7 @@ import {
 import {
   buildOverviewSnapshot,
   buildSectionSnapshot,
+  hasWarmSectionComponents,
   markSnapshotFreshness,
   rebuildAnalysisFromComponentCaches,
   rebuildAnalysisSectionFromComponentCaches,
@@ -28,7 +30,7 @@ import {
 import { EDGE_CACHEABLE_HEADER } from "@/lib/server/edge-cache";
 import { InvalidRequestError, toPublicApiError } from "@/lib/server/provider-errors";
 
-const SECTION_VIEWS = new Set<AnalysisSection>(["financials", "valuation", "buyTarget", "comps", "earnings", "news", "filings", "risks", "research"]);
+const SECTION_VIEWS = new Set<AnalysisSection>(["financials", "valuation", "buyTarget", "comps", "earnings", "news", "filings", "risks"]);
 const MANUAL_REFRESH_COOLDOWN_MS = 60_000;
 
 function requestedAnalysisView(request: Request) {
@@ -110,23 +112,30 @@ export async function GET(request: Request, context: { params: Promise<{ ticker:
       }, { headers });
     }
 
-    const analysis = await coordinateAnalysisBuild(`${normalizedTicker}:${responseScope}`, async () => {
-      await enforceRequestLimit(request, "cold-build");
-      return overviewOnly
-        ? await rebuildOverviewFromComponentCaches(normalizedTicker, forceRefresh)
-        : requestedSection
-          ? await rebuildAnalysisSectionFromComponentCaches(normalizedTicker, requestedSection, forceRefresh)
-          : await rebuildAnalysisFromComponentCaches(normalizedTicker);
-    });
+    const isWarmSection = !forceRefresh && requestedSection != null && hasWarmSectionComponents(normalizedTicker, requestedSection);
+    const analysis = isWarmSection
+      ? await rebuildAnalysisSectionFromComponentCaches(normalizedTicker, requestedSection, forceRefresh)
+      : await coordinateAnalysisBuild(`${normalizedTicker}:${responseScope}`, async () => {
+          await enforceRequestLimit(request, "cold-build");
+          return overviewOnly
+            ? await rebuildOverviewFromComponentCaches(normalizedTicker, forceRefresh)
+            : requestedSection
+              ? await rebuildAnalysisSectionFromComponentCaches(normalizedTicker, requestedSection, forceRefresh)
+              : await rebuildAnalysisFromComponentCaches(normalizedTicker);
+        }, {
+          shouldPersistResult: (value) => !value.valuation?.peers_pending,
+        });
     if (overviewOnly) void scheduleBackgroundRefresh(warmFullAnalysis(request, normalizedTicker));
-    const persisted = await readCachedAnalysis(normalizedTicker);
+    const persisted = !overviewOnly && !requestedSection ? true : await hasCachedAnalysis(normalizedTicker);
     const generatedAt = analysis.provenance.generated_at;
+    const isPeersPending = Boolean(analysis.valuation?.peers_pending);
+    const baseCacheControl = forceRefresh ? "no-store" : "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
     const etag = `W/"analysis-${normalizedTicker}-${responseScope}-${generatedAt}-live"`;
     const headers = {
-      "Cache-Control": forceRefresh ? "no-store" : "public, max-age=30, s-maxage=300, stale-while-revalidate=600",
+      "Cache-Control": isPeersPending ? "no-store" : baseCacheControl,
       ETag: etag,
       "Server-Timing": `app;dur=${Date.now() - requestStartedAt}`,
-      [EDGE_CACHEABLE_HEADER]: ["stale", "refreshing"].includes(analysis.freshness?.page_status ?? "") ? "no" : "yes",
+      [EDGE_CACHEABLE_HEADER]: isPeersPending || ["stale", "refreshing"].includes(analysis.freshness?.page_status ?? "") ? "no" : "yes",
     };
     if (request.headers.get("if-none-match") === etag) return new NextResponse(null, { status: 304, headers });
     return NextResponse.json({

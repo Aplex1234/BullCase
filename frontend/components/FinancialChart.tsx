@@ -13,27 +13,32 @@ import {
   YAxis,
 } from "recharts";
 import type { FinancialPeriod } from "@/lib/types";
+import { CHART_TOOLTIP } from "../lib/chart-theme";
 import { buildFinancialChartData, formatScaledMoney, getFinancialScale } from "@/lib/chart";
 
 export function FinancialChart({ periods }: { periods: FinancialPeriod[] }) {
   const scale = useMemo(() => getFinancialScale(periods), [periods]);
   const data = useMemo(() => buildFinancialChartData(periods, scale.factor), [periods, scale.factor]);
 
+  // Banks, for example, report neither series, and an empty legend entry reads as a broken chart.
+  const has = (key: "freeCashFlow" | "operatingIncome") => data.some((point) => point[key] != null);
+
   return (
-    <div className="chart-frame" role="img" aria-label={`Revenue, free cash flow and operating income history (${scale.label})`}>
+    <div role="img" aria-label={`Revenue, free cash flow and operating income history (${scale.label})`}>
       <ResponsiveContainer width="100%" height={300}>
         <ComposedChart data={data} margin={{ top: 16, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="var(--bullcase-grid)" vertical={false} />
-          <XAxis dataKey="year" tickLine={false} axisLine={{ stroke: "var(--bullcase-line-strong)" }} tick={{ fill: "var(--bullcase-muted)" }} />
-          <YAxis yAxisId="money" tickFormatter={(val) => formatScaledMoney(val, scale.unit)} tickLine={false} axisLine={false} width={68} />
+          <CartesianGrid stroke="var(--grid)" vertical={false} />
+          <XAxis dataKey="year" tickLine={false} axisLine={{ stroke: "var(--line-strong)" }} />
+          <YAxis tickFormatter={(val) => formatScaledMoney(val, scale.unit).replace(/^\$0\.0.*$/, "$$0").replace(".0", "")} tickLine={false} axisLine={false} width={68} />
           <Tooltip
-            contentStyle={{ borderRadius: 10, border: "1px solid var(--bullcase-line-strong)", boxShadow: "var(--bullcase-shadow)", background: "var(--bullcase-panel)", color: "var(--bullcase-ink)" }}
+            contentStyle={CHART_TOOLTIP}
+            cursor={{ fill: "var(--hover)" }}
             formatter={(value) => formatScaledMoney(value as number | string, scale.unit)}
           />
           <Legend iconType="square" />
-          <Bar yAxisId="money" dataKey="revenue" name="Revenue" fill="var(--chart-1)" opacity={0.2} isAnimationActive={false} />
-          <Line yAxisId="money" type="monotone" dataKey="freeCashFlow" name="Free cash flow" stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
-          <Line yAxisId="money" type="monotone" dataKey="operatingIncome" name="Operating income" stroke="var(--chart-3)" strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} isAnimationActive={false} />
+          <Bar dataKey="revenue" name="Revenue" fill="var(--bar)" radius={[3, 3, 0, 0]} maxBarSize={44} isAnimationActive={false} />
+          {has("freeCashFlow") && <Line type="monotone" dataKey="freeCashFlow" name="Free cash flow" stroke="var(--chart-2)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />}
+          {has("operatingIncome") && <Line type="monotone" dataKey="operatingIncome" name="Operating income" stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />}
         </ComposedChart>
       </ResponsiveContainer>
     </div>

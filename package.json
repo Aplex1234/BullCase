@@ -1,0 +1,23 @@
+{
+  "name": "bullcase",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "sites-app",
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "npm run dev -w sites-app",
+    "build": "npm run build -w sites-app",
+    "start": "npm run start -w sites-app",
+    "typecheck": "npm run typecheck -w sites-app && npm run typecheck -w frontend",
+    "lint": "npm run lint -w sites-app && npm run lint -w frontend",
+    "test": "npm test -w frontend && npm test -w sites-app"
+  }
+}

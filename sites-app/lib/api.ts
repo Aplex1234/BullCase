@@ -1,1 +1,1 @@
-export { fetchAnalysis, fetchStockPriceHistory, prefetchAnalysis, runValuation, searchSecurities, warmAnalysis } from "../../frontend/lib/api";
+export { fetchAnalysis, fetchStockPriceHistory, prefetchAnalysis, fetchMarketOverview, runValuation, searchSecurities, warmAnalysis } from "../../frontend/lib/api";

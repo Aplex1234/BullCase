@@ -1,12 +1,8 @@
 import type { Metadata } from "next";
-import "@carbon/styles/css/styles.css";
-import "./globals.css";
-import "./premium.css";
-import "./analyst-workspace.css";
-import "./research-chat.css";
+import "./bullcase.css";
 
 export const metadata: Metadata = {
-  title: "BullCase | Equity Research Terminal",
+  title: "BullCase | Company research, straight from the filings",
   description: "Transparent financial analysis, valuation and risk scoring grounded in public filings.",
 };
 

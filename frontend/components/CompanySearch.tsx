@@ -1,22 +1,32 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Search from "@carbon/icons-react/es/Search.js";
 
 import type { SecuritySearchController } from "@/hooks/useSecuritySearch";
-import { Button, TextInput } from "./BullCasePrimitives";
 import { CompanyLogo } from "./CompanyLogo";
 
-export function CompanySearch({ search }: { search: SecuritySearchController }) {
+export function CompanySearch({ search, variant }: { search: SecuritySearchController; variant: "hero" | "bar" }) {
+  const input = useRef<HTMLInputElement>(null);
+
+  // Ready to type on a computer, without popping up the keyboard on a phone.
+  useEffect(() => {
+    if (variant === "hero" && window.matchMedia("(pointer: fine)").matches) input.current?.focus({ preventScroll: true });
+  }, [variant]);
+
   return (
-    <div className="search-module">
-      <label htmlFor="ticker-search">Search public companies</label>
-      <form className="ticker-search" onSubmit={search.submit}>
+    <div className={`search search-${variant}`}>
+      <label className="visually-hidden" htmlFor="ticker-search">Ticker or company name</label>
+      <form role="search" onSubmit={search.submit}>
         <div className="search-field">
-          <TextInput
+          <Search size={variant === "hero" ? 22 : 18} aria-hidden="true" />
+          <input
+            type="text"
             id="ticker-search"
-            labelText="Ticker or company"
-            hideLabel
-            placeholder="Ticker or company, for example AAPL or Mastercard…"
+            ref={input}
+            enterKeyHint="search"
+            spellCheck={false}
+            placeholder={variant === "hero" ? "Company or ticker" : "Search another company"}
             value={search.input}
             role="combobox"
             aria-autocomplete="list"
@@ -48,7 +58,7 @@ export function CompanySearch({ search }: { search: SecuritySearchController }) 
               }
             }}
           />
-          {search.open && (
+          {search.open && (search.options.length > 0 || search.input.trim()) && (
             <div id="security-search-results" className="search-results" role="listbox" aria-label="Security search suggestions">
               {search.results.length > 0 && (
                 <div className="search-group-label" role="presentation">Matching companies</div>
@@ -62,13 +72,13 @@ export function CompanySearch({ search }: { search: SecuritySearchController }) 
                   aria-selected={index === search.highlightedIndex}
                   className={index === search.highlightedIndex ? "is-highlighted" : ""}
                   onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => search.prefetchOption(index)}
+                  onMouseEnter={() => search.setHighlightedIndex(index)}
                   onClick={() => search.selectSecurity(result)}
                 >
                   <CompanyLogo ticker={result.ticker} name={result.name} size="sm" alt="" />
                   <strong>{result.ticker}</strong>
                   <span>{result.name}</span>
-                  <small>{result.exchange} / {result.mic}</small>
+                  <small>{result.exchange === "Unknown" ? "" : result.exchange}</small>
                 </button>
               ))}
               {search.uniqueRecent.length > 0 && (
@@ -85,35 +95,31 @@ export function CompanySearch({ search }: { search: SecuritySearchController }) 
                     aria-selected={optionIndex === search.highlightedIndex}
                     className={optionIndex === search.highlightedIndex ? "is-highlighted" : ""}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => search.prefetchOption(optionIndex)}
+                    onMouseEnter={() => search.setHighlightedIndex(optionIndex)}
                     onClick={() => search.selectSecurity(result)}
                   >
                     <CompanyLogo ticker={result.ticker} name={result.name} size="sm" alt="" />
                     <strong>{result.ticker}</strong>
                     <span>{result.name}</span>
-                    <small>{result.exchange} / {result.mic}</small>
+                    <small>{result.exchange === "Unknown" ? "" : result.exchange}</small>
                   </button>
                 );
               })}
               {search.searchError && <p role="alert">{search.searchError}</p>}
               {!search.searching && !search.searchError && search.options.length === 0 && (
-                <p>{search.input.trim()
-                  ? "No matching SEC-reporting companies"
-                  : "Your recent searches will appear here."}</p>
+                <p>No SEC-reporting company matches that. Try the ticker.</p>
               )}
             </div>
           )}
-          <span className="search-status" aria-live="polite">
+          <span className={variant === "hero" ? "search-status" : "visually-hidden"} aria-live="polite">
             {search.submitting
               ? "Finding company…"
               : search.searching
-                ? "Searching securities…"
+                ? "Searching…"
               : search.searchError ?? (search.results.length ? `${search.results.length} matches` : "")}
           </span>
         </div>
-        <Button type="submit" renderIcon={Search} iconDescription="Run analysis">
-          Analyze
-        </Button>
+        <button type="submit" className={variant === "hero" ? "button" : "visually-hidden"}>Analyze</button>
       </form>
     </div>
   );

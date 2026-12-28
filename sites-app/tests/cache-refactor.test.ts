@@ -165,3 +165,35 @@ test("refresh leases reject overlap and become acquirable only after expiry", as
   assert.equal(await acquireAnalysisRefreshLeaseWithDatabase(db, "listing:test:aapl", new Date(start.getTime() + 120_000)), false);
   assert.equal(await acquireAnalysisRefreshLeaseWithDatabase(db, "listing:test:aapl", new Date(start.getTime() + 120_001)), true);
 });
+
+test("hot memory caches track fresh component and financial source entries", async () => {
+  const { hasFreshMemoryComponent, writeComponentCache } = await import("../lib/server/component-cache.ts");
+  const { hasFreshMemoryFinancialSource, writeFinancialSourceCache } = await import("../lib/server/financial-source-cache.ts");
+
+  const profile = {
+    cik: "0000111222",
+    name: "Hot Cache Corp.",
+    sector: "Technology",
+    industry: "Software",
+    exchange: "NASDAQ",
+    description: null,
+    description_source: "Unavailable",
+    description_source_url: "",
+  };
+  await writeComponentCache("HOTC", profile, "quote", { price: 50 }, "quote-test-v1", 60_000, "Yahoo Finance");
+  assert.equal(hasFreshMemoryComponent("HOTC", "quote", "quote-test-v1"), true);
+  assert.equal(hasFreshMemoryComponent("HOTC", "quote", "quote-other-v2"), false);
+
+  await writeFinancialSourceCache("HOTC", {
+    profile,
+    periods: [
+      { fiscal_year: 2023, period_type: "FY", period_end: "2023-12-31", filed_at: "2024-02-01", accession_number: "1", form: "10-K", currency: "USD", values: { revenue: 10 }, provenance: {} },
+      { fiscal_year: 2024, period_type: "FY", period_end: "2024-12-31", filed_at: "2025-02-01", accession_number: "2", form: "10-K", currency: "USD", values: { revenue: 12 }, provenance: {} },
+      { fiscal_year: 2025, period_type: "FY", period_end: "2025-12-31", filed_at: "2026-02-01", accession_number: "3", form: "10-K", currency: "USD", values: { revenue: 15 }, provenance: {} },
+    ],
+    quarterlyPeriods: [],
+    filings: [],
+    filingRisks: [],
+  });
+  assert.equal(hasFreshMemoryFinancialSource("HOTC"), true);
+});

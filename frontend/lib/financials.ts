@@ -62,8 +62,8 @@ export const FINANCIAL_GROUPS: FinancialGroupDefinition[] = [
     series: [
       { key: "operating_cash_flow", label: "Operating cash flow", color: "var(--chart-1)", chart: "bar" },
       { key: "free_cash_flow", label: "Free cash flow", color: "var(--chart-2)", chart: "line" },
-      { key: "capex", label: "Capital expenditure", color: "var(--chart-4)", chart: "line" },
-      { key: "dividends_paid", label: "Dividends paid", color: "var(--chart-3)", chart: "line" },
+      { key: "capex", label: "Capital expenditure", color: "var(--chart-3)", chart: "line" },
+      { key: "dividends_paid", label: "Dividends paid", color: "var(--chart-4)", chart: "line" },
     ],
   },
   {
@@ -75,8 +75,8 @@ export const FINANCIAL_GROUPS: FinancialGroupDefinition[] = [
     series: [
       { key: "total_assets", label: "Total assets", color: "var(--chart-1)", chart: "bar" },
       { key: "cash_and_investments", label: "Cash and investments", color: "var(--chart-2)", chart: "line" },
-      { key: "total_liabilities", label: "Total liabilities", color: "var(--chart-4)", chart: "line" },
-      { key: "total_debt", label: "Total debt", color: "var(--chart-3)", chart: "line" },
+      { key: "total_liabilities", label: "Total liabilities", color: "var(--chart-3)", chart: "line" },
+      { key: "total_debt", label: "Total debt", color: "var(--chart-4)", chart: "line" },
       { key: "equity", label: "Shareholders' equity", color: "var(--chart-5)", chart: "line" },
     ],
   },

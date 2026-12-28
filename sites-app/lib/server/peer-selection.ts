@@ -1,8 +1,10 @@
 import { assessPeerEvidence, type PeerEvidence } from "./peer-evidence.ts";
 
-export const PEER_SELECTION_VERSION = "peer-selection-4.4";
-export const NASDAQ_PEER_SOURCE_LABEL = "Nasdaq Stock Screener and company profiles";
-export const NASDAQ_PEER_SOURCE_URL = "https://www.nasdaq.com/market-activity/stocks/screener";
+export const PEER_SELECTION_VERSION = "peer-selection-5.0";
+export const PEER_SOURCE_LABEL = "Yahoo Finance recommendations and company profiles";
+export const PEER_SOURCE_URL = "https://finance.yahoo.com/";
+export const NASDAQ_PEER_SOURCE_LABEL = PEER_SOURCE_LABEL;
+export const NASDAQ_PEER_SOURCE_URL = PEER_SOURCE_URL;
 export const MIN_AUTOMATIC_PEER_SCORE = 42;
 const MAX_AUTOMATIC_SIZE_RATIO = 250;
 
@@ -101,11 +103,15 @@ const BUSINESS_FACETS = [
 const BROAD_INDUSTRY_PATTERNS = [
   "computer software prepackaged software",
   "computer peripheral equipment",
+  "software application",
+  "software infrastructure",
+  "information technology services",
   "business services",
   "diversified commercial services",
   "industrial specialties",
   "military government technical",
   "construction ag equipment trucks",
+  "conglomerates",
   "miscellaneous",
 ] as const;
 
@@ -278,8 +284,8 @@ function reasonFor(
 ) {
   if (candidate.reviewedReason) return candidate.reviewedReason;
   const details: string[] = [];
-  if (exactIndustry && target.industry) details.push(`both are classified by Nasdaq in ${target.industry}`);
-  else if (relatedIndustry) details.push("their Nasdaq industries are closely related");
+  if (exactIndustry && target.industry) details.push(`both are classified in ${target.industry}`);
+  else if (relatedIndustry) details.push("their industries are closely related");
   else if (normalized(target.sector) && normalized(target.sector) === normalized(candidate.sector)) details.push(`both operate in the ${target.sector} sector`);
   if (facets.length) details.push(`they overlap in ${facets.slice(0, 2).join(" and ")}`);
   else if (commonDomains.length) details.push(`they share a ${commonDomains[0]} business focus`);
@@ -331,8 +337,8 @@ export function rankPeerCandidates(target: PeerTargetInput, candidates: PeerCand
         selectionScore: Math.round(Math.min(Math.max(score, evidence?.score ?? 0), 100) * 10) / 10,
         selectionReason: evidence ? `Selected for competition in ${evidence.segments.join("; ")}. ${evidence.evidence.map((item) => `${item.reporter} names ${item.competitor} in its annual filing`).join("; ")}. This is segment-level competition, not identical company-wide exposure.` : reasonFor(target, candidate, industry.exact, industry.related, facets, commonTerms, commonDomains),
         selectionFactors: factors,
-        sourceLabel: evidence ? "SEC annual filing competitive disclosure" : discovered ? "SEC competition statement and Nasdaq profile inference" : candidate.evidenceLabel ?? NASDAQ_PEER_SOURCE_LABEL,
-        sourceUrl: evidence?.evidence[0].sourceUrl ?? discovered?.sourceUrl ?? candidate.evidenceUrl ?? NASDAQ_PEER_SOURCE_URL,
+        sourceLabel: evidence ? "SEC annual filing competitive disclosure" : discovered ? "SEC competition statement and company profile inference" : candidate.evidenceLabel ?? PEER_SOURCE_LABEL,
+        sourceUrl: evidence?.evidence[0].sourceUrl ?? discovered?.sourceUrl ?? candidate.evidenceUrl ?? PEER_SOURCE_URL,
       };
     })
     .filter((candidate) => {
@@ -343,10 +349,15 @@ export function rankPeerCandidates(target: PeerTargetInput, candidates: PeerCand
       const industry = industryScore(target.industry, candidate.industry);
       const sameSector = Boolean(normalized(target.sector)
         && normalized(target.sector) === normalized(candidate.sector));
-      if (!target.description || !candidate.description) return false;
+      const semiconductorTarget = /semiconductor/.test(normalized(target.industry));
+      const ratio = sizeRatio(target.marketCap, candidate.marketCap);
+      if (ratio != null && ratio > MAX_AUTOMATIC_SIZE_RATIO) return false;
+      if (!target.description || !candidate.description) {
+        if (semiconductorTarget || targetHasBroadIndustry) return false;
+        return industry.exact && sameSector;
+      }
       const targetSegments = semiconductorSegments(targetDescription);
       const candidateSegments = semiconductorSegments(candidate.description);
-      const semiconductorTarget = /semiconductor/.test(normalized(target.industry));
       if (semiconductorTarget && !targetSegments.some((segment) => candidateSegments.includes(segment))) return false;
       if (targetSegments.length && candidateSegments.length && !targetSegments.some((segment) => candidateSegments.includes(segment))) return false;
       const facets = sharedFacets(target, candidate);
@@ -356,8 +367,6 @@ export function rankPeerCandidates(target: PeerTargetInput, candidates: PeerCand
       const hasCommonDomain = candidateDomains.some((domain) => targetPrimaryDomains.has(domain));
       if (!industry.related && !(sameSector && hasCommonDomain)) return false;
       if (facets.length === 0 && commonTerms.length < 3) return false;
-      const ratio = sizeRatio(target.marketCap, candidate.marketCap);
-      if (ratio != null && ratio > MAX_AUTOMATIC_SIZE_RATIO) return false;
       if (!targetHasBroadIndustry || targetPrimaryDomains.size === 0) return true;
       return hasCommonDomain;
     })

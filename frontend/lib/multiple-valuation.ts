@@ -90,10 +90,12 @@ export function projectMultipleValuation(input: MultipleValuationInput): Multipl
 
   const marketCap = finiteOrNull(input.currentMarketCap);
   const price = finiteOrNull(input.currentPrice);
-  const totalUpside = projectedMarketCap != null && marketCap != null && marketCap > 0
-    ? projectedMarketCap / marketCap - 1
-    : projectedSharePrice != null && price != null && price > 0
-      ? projectedSharePrice / price - 1
+  // A shareholder's return follows the share price, which includes buybacks and
+  // dilution. Market cap is only a fallback when the share count is unknown.
+  const totalUpside = projectedSharePrice != null && price != null && price > 0
+    ? projectedSharePrice / price - 1
+    : projectedMarketCap != null && marketCap != null && marketCap > 0
+      ? projectedMarketCap / marketCap - 1
       : null;
   const annualizedReturn = totalUpside != null && totalUpside > -1
     ? (1 + totalUpside) ** (1 / years) - 1

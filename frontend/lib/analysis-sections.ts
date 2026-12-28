@@ -10,7 +10,6 @@ export const ANALYSIS_SECTIONS: AnalysisSection[] = [
   "news",
   "filings",
   "risks",
-  "research",
 ];
 
 export type DeferredSection = Exclude<AnalysisSection, "overview">;
@@ -71,9 +70,13 @@ export function mergeAnalysisSection(current: Analysis, next: Analysis, section:
     ...(next.provenance.warnings ?? []),
   ])];
 
+  // A section fetched before the peers arrived must not replace a finished valuation.
+  const keepValuation = next.valuation?.peers_pending && !current.valuation?.peers_pending;
+
   return {
     ...current,
     ...next,
+    ...(keepValuation ? { headline: current.headline, valuation: current.valuation, score: current.score } : {}),
     data_scope: "partial",
     loaded_sections: [...loadedSections],
     financials: detailedFinancials ? next.financials : current.financials,

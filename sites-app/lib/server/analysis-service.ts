@@ -19,6 +19,8 @@ import {
   acquireCacheRefreshLease,
   CACHE_TTLS,
   extendFinancialFreshness,
+  hasFreshMemoryComponent,
+  hasFreshMemoryFinancialSource,
   hasSameFinancialFingerprint,
   listDueRefreshTickers,
   listUncachedTickers,
@@ -36,13 +38,75 @@ import {
   type CachedComponent,
   type CachedFinancialSource,
 } from "./analysis-cache.ts";
-import { COMPONENT_SOURCE_VERSIONS } from "./model-versions.ts";
+import { COMPONENT_SOURCE_VERSIONS, FINANCIAL_CACHE_VERSION } from "./model-versions.ts";
+import { isNasdaqCircuitOpen, isNasdaqCircuitOpenError } from "./nasdaq-client.ts";
 import { emptyNewsFeed, fetchCompanyNews, type NewsFeed } from "./news.ts";
 import { FinancialDataUnavailableError, SourceDataUnavailableError } from "./provider-errors.ts";
+import { readReferenceCache, writeReferenceCache } from "./reference-cache.ts";
+import { hasSecContact } from "./sec-client.ts";
+import { fetchPeerFinancialSource, SEC_RISKS_CONTACT_WARNING } from "./sec-provider.ts";
 import { normalizeTicker } from "./security-master.ts";
 import { coordinateAnalysisBuild } from "./scaling-protection.ts";
 import { persistPeerResult } from "./peer-persistence.ts";
 import { recoverOptionalSource } from "./optional-source.ts";
+
+const PEER_FINANCIAL_MEMORY_TTL_MS = 6 * 60 * 60 * 1000;
+const PEER_FINANCIAL_MAX_ENTRIES = 128;
+const PEER_FINANCIAL_SOURCE_VERSION = `peer-financials:${FINANCIAL_CACHE_VERSION}`;
+const ESTIMATES_MISS_TTL_MS = 30 * 1000;
+const peerFinancialCache = new Map<string, { expiresAt: number; source: FinancialSource }>();
+const estimatesMissCache = new Map<string, number>();
+
+function rememberPeerFinancials(ticker: string, source: FinancialSource, now = Date.now()) {
+  const key = ticker.trim().toUpperCase();
+  peerFinancialCache.delete(key);
+  peerFinancialCache.set(key, { expiresAt: now + PEER_FINANCIAL_MEMORY_TTL_MS, source });
+  while (peerFinancialCache.size > PEER_FINANCIAL_MAX_ENTRIES) {
+    const oldest = peerFinancialCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    peerFinancialCache.delete(oldest);
+  }
+}
+
+async function loadPeerFinancials(peerTicker: string): Promise<FinancialSource> {
+  const key = peerTicker.trim().toUpperCase();
+  const cachedFull = await readFinancialSourceCache(key);
+  if (cachedFull?.isFresh) return cachedFull.source;
+
+  const memoryPeer = peerFinancialCache.get(key);
+  if (memoryPeer && memoryPeer.expiresAt > Date.now()) return memoryPeer.source;
+
+  const persistedPeer = await readReferenceCache<FinancialSource>(`peer-financials:${key}`, PEER_FINANCIAL_SOURCE_VERSION).catch(() => null);
+  if (persistedPeer?.isFresh) {
+    rememberPeerFinancials(key, persistedPeer.data);
+    return persistedPeer.data;
+  }
+
+  const livePeer = await fetchPeerFinancialSource(key);
+  rememberPeerFinancials(key, livePeer);
+  const persist = writeReferenceCache(
+    `peer-financials:${key}`,
+    livePeer,
+    PEER_FINANCIAL_SOURCE_VERSION,
+    "SEC EDGAR peer facts",
+    CACHE_TTLS.financial_check,
+  ).catch(() => undefined);
+  if (!await scheduleBackgroundRefresh(persist)) void persist;
+  return livePeer;
+}
+
+export function hasWarmSectionComponents(rawTicker: string, section: AnalysisSection): boolean {
+  const ticker = normalizeTicker(rawTicker);
+  if (!hasFreshMemoryFinancialSource(ticker)) return false;
+  if (!hasFreshMemoryComponent(ticker, "quote", COMPONENT_SOURCE_VERSIONS.quote)) return false;
+  if (!hasFreshMemoryComponent(ticker, "comps", COMPONENT_SOURCE_VERSIONS.comps)) return false;
+  if (section === "news") return hasFreshMemoryComponent(ticker, "news", COMPONENT_SOURCE_VERSIONS.news);
+  if (section === "risks") return !hasSecContact();
+  if (sectionIncludesEstimates(section)) {
+    return hasFreshMemoryComponent(ticker, "analyst_estimates", COMPONENT_SOURCE_VERSIONS.analyst_estimates) || isNasdaqCircuitOpen();
+  }
+  return true;
+}
 
 type SourceStatus = "live" | "cached" | "stale" | "unavailable";
 type FreshnessItem = {
@@ -145,18 +209,22 @@ async function loadFinancials(ticker: string, forceRefresh = false): Promise<{
   }
 }
 
-async function loadQuote(ticker: string, financials: FinancialSource | null, forceRefresh = false): Promise<Loaded<Quote>> {
+function scheduleQuoteBackgroundRefresh(ticker: string, profile: FinancialSource["profile"], listingId?: string | null) {
+  return scheduleSharedRefresh(`quote:${ticker}`, async () => {
+    try {
+      const quote = await fetchQuote(ticker);
+      await writeComponentCache(ticker, profile, "quote", quote, COMPONENT_SOURCE_VERSIONS.quote, CACHE_TTLS.quote, quote.provider, Date.now());
+    } catch (error) {
+      await recordProviderFailure(ticker, "quote", error, listingId);
+    }
+  });
+}
+
+async function loadQuote(ticker: string, financials: FinancialSource | null, forceRefresh = false, awaitStaleRefresh = false): Promise<Loaded<Quote>> {
   const cached = await readComponentCache<Quote>(ticker, "quote", COMPONENT_SOURCE_VERSIONS.quote);
   if (cached?.isFresh && !forceRefresh) return { data: cached.data, cached, freshness: freshness("cached", cached.data.as_of, cached.freshUntil, cached.provider ?? "Cached quote") };
-  if (cached && !forceRefresh) {
-    await scheduleSharedRefresh(`quote:${ticker}`, async () => {
-      try {
-        const quote = await fetchQuote(ticker);
-        if (financials) await writeComponentCache(ticker, financials.profile, "quote", quote, COMPONENT_SOURCE_VERSIONS.quote, CACHE_TTLS.quote, quote.provider, Date.now());
-      } catch (error) {
-        await recordProviderFailure(ticker, "quote", error, cached.listingId);
-      }
-    });
+  if (cached && !forceRefresh && !awaitStaleRefresh) {
+    if (financials) await scheduleQuoteBackgroundRefresh(ticker, financials.profile, cached.listingId);
     return { data: cached.data, cached, freshness: freshness("stale", cached.data.as_of, cached.freshUntil, cached.provider ?? "Last successful quote; refreshing") };
   }
   const refreshStartedAt = Date.now();
@@ -180,8 +248,19 @@ async function loadEstimates(ticker: string, financials: FinancialSource | null,
   ): FreshnessItem => data.quarterly.length || data.annual.length
     ? item
     : freshness("unavailable", data.as_of, null, "No analyst consensus estimates returned by Nasdaq");
+  const normalizedKey = ticker.toUpperCase();
+  if (!forceRefresh && isNasdaqCircuitOpen()) {
+    const missUntil = estimatesMissCache.get(normalizedKey);
+    if (missUntil && missUntil > Date.now()) {
+      return await fetchAnalystEstimates(ticker).then((estimates) => ({
+        data: estimates,
+        freshness: withAvailability(estimates, freshness("live", estimates.as_of, null, estimates.provider)),
+      }));
+    }
+  }
   const cached = await readComponentCache<AnalystEstimates>(ticker, "analyst_estimates", COMPONENT_SOURCE_VERSIONS.analyst_estimates);
   if (cached?.isFresh && !forceRefresh) {
+    estimatesMissCache.delete(normalizedKey);
     const item = freshness("cached", cached.data.as_of, cached.freshUntil, cached.provider ?? "Cached analyst estimates");
     return { data: cached.data, cached, freshness: withAvailability(cached.data, item) };
   }
@@ -191,7 +270,7 @@ async function loadEstimates(ticker: string, financials: FinancialSource | null,
         const estimates = await fetchAnalystEstimates(ticker);
         if (financials) await writeComponentCache(ticker, financials.profile, "analyst_estimates", estimates, COMPONENT_SOURCE_VERSIONS.analyst_estimates, CACHE_TTLS.analyst_estimates, estimates.provider, Date.now());
       } catch (error) {
-        await recordProviderFailure(ticker, "analyst_estimates", error, cached.listingId);
+        if (!isNasdaqCircuitOpenError(error)) await recordProviderFailure(ticker, "analyst_estimates", error, cached.listingId);
       }
     });
     const item = freshness("stale", cached.data.as_of, cached.freshUntil, cached.provider ?? "Last successful estimates; refreshing");
@@ -200,13 +279,18 @@ async function loadEstimates(ticker: string, financials: FinancialSource | null,
   const refreshStartedAt = Date.now();
   try {
     const estimates = await fetchAnalystEstimates(ticker);
+    estimatesMissCache.delete(normalizedKey);
     const stored = financials
       ? await writeComponentCache(ticker, financials.profile, "analyst_estimates", estimates, COMPONENT_SOURCE_VERSIONS.analyst_estimates, CACHE_TTLS.analyst_estimates, estimates.provider, refreshStartedAt)
       : null;
     const item = freshness("live", estimates.as_of, stored?.freshUntil ?? null, estimates.provider);
     return { data: estimates, freshness: withAvailability(estimates, item) };
   } catch (error) {
-    await recordProviderFailure(ticker, "analyst_estimates", error, cached?.listingId);
+    if (isNasdaqCircuitOpenError(error)) {
+      if (!cached) estimatesMissCache.set(normalizedKey, Date.now() + ESTIMATES_MISS_TTL_MS);
+    } else {
+      await recordProviderFailure(ticker, "analyst_estimates", error, cached?.listingId);
+    }
     if (cached) {
       const item = freshness("stale", cached.data.as_of, cached.freshUntil, cached.provider ?? "Last successful estimates");
       return { data: cached.data, cached, freshness: withAvailability(cached.data, item) };
@@ -227,6 +311,12 @@ async function loadRisks(ticker: string, financials: FinancialSource | null, for
   if (!financials) throw new FinancialDataUnavailableError(ticker);
   const { annual, sourceVersion } = annualRiskVersion(financials);
   if (!annual) throw new SourceDataUnavailableError("Annual filing risk disclosures are unavailable for this company.");
+  if (!hasSecContact()) {
+    return {
+      data: [],
+      freshness: freshness("unavailable", annual.filing_date, null, SEC_RISKS_CONTACT_WARNING),
+    };
+  }
   const cached = await readComponentCache<CompanyRisk[]>(ticker, "risks", sourceVersion);
   if (cached?.isFresh && !forceRefresh) return { data: cached.data, cached, freshness: freshness("cached", annual.filing_date, cached.freshUntil, cached.provider ?? "Cached annual filing risks") };
   if (forceRefresh) {
@@ -270,7 +360,7 @@ function newsProviderLabel(feed: NewsFeed) {
   return feed.providers.length ? feed.providers.join(", ") : "News coverage";
 }
 
-async function loadNews(ticker: string, financials: FinancialSource | null, forceRefresh = false): Promise<Loaded<NewsFeed>> {
+async function loadNews(ticker: string, financials: FinancialSource | null, forceRefresh = false, awaitStaleRefresh = false): Promise<Loaded<NewsFeed>> {
   const cached = await readComponentCache<NewsFeed>(ticker, "news", COMPONENT_SOURCE_VERSIONS.news);
   if (cached?.isFresh && !forceRefresh) {
     return { data: cached.data, cached, freshness: freshness("cached", cached.data.fetched_at, cached.freshUntil, cached.provider ?? newsProviderLabel(cached.data)) };
@@ -284,7 +374,7 @@ async function loadNews(ticker: string, financials: FinancialSource | null, forc
     if (feed.warnings.length) await recordProviderFailure(ticker, "news", new Error(feed.warnings.join(" ")), cached?.listingId);
     return writeComponentCache(ticker, financials.profile, "news", feed, COMPONENT_SOURCE_VERSIONS.news, CACHE_TTLS.news, newsProviderLabel(feed), Date.now());
   };
-  if (cached && !forceRefresh) {
+  if (cached && !forceRefresh && !awaitStaleRefresh) {
     await scheduleSharedRefresh(`news:${ticker}`, refresh);
     return { data: cached.data, cached, freshness: freshness("stale", cached.data.fetched_at, cached.freshUntil, `${cached.provider ?? newsProviderLabel(cached.data)}; refreshing`) };
   }
@@ -314,11 +404,27 @@ async function fetchAndStorePeers(
     quote?.market_cap ?? null,
     financials.filings,
     async (peerTicker) => {
-      const peerFinancials = await loadFinancials(peerTicker);
-      if (!peerFinancials.data) throw new Error(`Financial data unavailable for ${peerTicker}`);
-      const peerQuote = await loadQuote(peerTicker, peerFinancials.data);
+      const [peerFinancials, peerQuote] = await Promise.all([
+        loadPeerFinancials(peerTicker),
+        loadQuote(peerTicker, null),
+      ]);
       if (!peerQuote.data) throw new Error(`Quote unavailable for ${peerTicker}`);
-      return { financials: peerFinancials.data, quote: peerQuote.data };
+      if (!peerQuote.cached && peerQuote.freshness.status === "live") {
+        const persistQuote = writeComponentCache(
+          peerTicker,
+          peerFinancials.profile,
+          "quote",
+          peerQuote.data,
+          COMPONENT_SOURCE_VERSIONS.quote,
+          CACHE_TTLS.quote,
+          peerQuote.data.provider,
+          Date.now(),
+        ).catch(() => undefined);
+        if (!await scheduleBackgroundRefresh(persistQuote)) void persistQuote;
+      } else if (peerQuote.cached && !peerQuote.cached.isFresh) {
+        await scheduleQuoteBackgroundRefresh(peerTicker, peerFinancials.profile, peerQuote.cached.listingId);
+      }
+      return { financials: peerFinancials, quote: peerQuote.data };
     },
   );
   const stored = await persistPeerResult(
@@ -496,20 +602,37 @@ function emptyPeerSet(): PeerSet {
     companies: [],
     methodology: "Comparable companies load separately from Overview",
     source_provider: "Not loaded for Overview",
-    source_url: "https://www.nasdaq.com/market-activity/stocks/screener",
+    source_url: "https://finance.yahoo.com/",
     source_as_of: new Date().toISOString(),
     candidates_considered: 0,
     selection_version: COMPONENT_SOURCE_VERSIONS.comps,
   };
 }
 
+/**
+ * Peer multiples are part of the blended fair value, so every view has to use the same peers.
+ * Views that don't wait for peers use the saved set, or say that the value isn't final yet.
+ */
+async function savedPeers(ticker: string): Promise<{ peerSet: PeerSet; pending: boolean }> {
+  const cached = await readComponentCache<PeerSet>(ticker, "comps", COMPONENT_SOURCE_VERSIONS.comps).catch(() => null);
+  return cached ? { peerSet: cached.data, pending: false } : { peerSet: emptyPeerSet(), pending: true };
+}
+
+function markPeersPending(analysis: Analysis, pending: boolean): Analysis {
+  return pending ? { ...analysis, valuation: { ...analysis.valuation, peers_pending: true } } : analysis;
+}
+
 export async function rebuildOverviewFromComponentCaches(rawTicker: string, forceRefresh = false) {
   const ticker = normalizeTicker(rawTicker);
-  const [financials, initialQuote] = await Promise.all([
+  const [financialsResult, quoteResult] = await Promise.allSettled([
     loadFinancials(ticker, forceRefresh),
     loadQuote(ticker, null, forceRefresh),
   ]);
+  if (financialsResult.status === "rejected") throw financialsResult.reason;
+  const financials = financialsResult.value;
   if (!financials.data) throw new FinancialDataUnavailableError(ticker);
+  if (quoteResult.status === "rejected") throw quoteResult.reason;
+  const initialQuote = quoteResult.value;
   if (!initialQuote.data) throw new SourceDataUnavailableError(`A market quote is unavailable for ${ticker}.`);
   let quote = initialQuote;
   if (financials.data && quote.data && !quote.cached && quote.freshness.status === "live") {
@@ -527,14 +650,17 @@ export async function rebuildOverviewFromComponentCaches(rawTicker: string, forc
       ...quote,
       freshness: freshness("live", quote.data.as_of, stored?.freshUntil ?? null, quote.data.provider),
     };
+  } else if (financials.data && quote.cached && !quote.cached.isFresh) {
+    await scheduleQuoteBackgroundRefresh(ticker, financials.data.profile, quote.cached.listingId);
   }
+  const { peerSet, pending } = await savedPeers(ticker);
   const analysis = await buildAnalysis(ticker, undefined, {
     allowUnavailableValuation: true,
     financials: financials.data ?? undefined,
     financialSourceMode: financials.data ? (financials.freshness.status === "live" ? "live-sec" : "normalized-cache") : undefined,
     quote: quote.data ?? undefined,
     analystEstimates: emptyEstimates(ticker),
-    peerSet: emptyPeerSet(),
+    peerSet,
     newsFeed: emptyNewsFeed(),
     warnings: financials.warnings,
   });
@@ -547,28 +673,96 @@ export async function rebuildOverviewFromComponentCaches(rawTicker: string, forc
     risks: freshness("unavailable", null, null, "Loads with Risks"),
   });
   if (financials.cache?.listingId) void recordCompanyViewInBackground(ticker, financials.cache.listingId);
-  return buildOverviewSnapshot(enriched);
+  return buildOverviewSnapshot(markPeersPending(enriched, pending));
 }
 
 export async function rebuildAnalysisSectionFromComponentCaches(rawTicker: string, section: AnalysisSection, forceRefresh = false) {
   if (section === "overview") return rebuildOverviewFromComponentCaches(rawTicker, forceRefresh);
   const ticker = normalizeTicker(rawTicker);
-  const financials = await loadFinancials(ticker, forceRefresh);
-  if (!financials.data) throw new FinancialDataUnavailableError(ticker);
-  const quote = await loadQuote(ticker, financials.data, forceRefresh);
+  let financials: Awaited<ReturnType<typeof loadFinancials>>;
+  let quote: Loaded<Quote>;
+  if (forceRefresh) {
+    financials = await loadFinancials(ticker, forceRefresh);
+    if (!financials.data) throw new FinancialDataUnavailableError(ticker);
+    quote = await loadQuote(ticker, financials.data, forceRefresh);
+  } else {
+    const [financialsResult, quoteResult] = await Promise.allSettled([
+      loadFinancials(ticker, forceRefresh),
+      loadQuote(ticker, null, forceRefresh),
+    ]);
+    if (financialsResult.status === "rejected") throw financialsResult.reason;
+    financials = financialsResult.value;
+    if (!financials.data) throw new FinancialDataUnavailableError(ticker);
+    if (quoteResult.status === "rejected") throw quoteResult.reason;
+    quote = quoteResult.value;
+    if (quote.data && !quote.cached && quote.freshness.status === "live") {
+      const stored = await writeComponentCache(
+        ticker,
+        financials.data.profile,
+        "quote",
+        quote.data,
+        COMPONENT_SOURCE_VERSIONS.quote,
+        CACHE_TTLS.quote,
+        quote.data.provider,
+        Date.now(),
+      );
+      quote = {
+        ...quote,
+        freshness: freshness("live", quote.data.as_of, stored?.freshUntil ?? null, quote.data.provider),
+      };
+    } else if (quote.cached && !quote.cached.isFresh) {
+      await scheduleQuoteBackgroundRefresh(ticker, financials.data.profile, quote.cached.listingId);
+    }
+  }
   if (!quote.data) throw new SourceDataUnavailableError(`A market quote is unavailable for ${ticker}.`);
+  const sectionWarnings: string[] = [];
+  const needsPeers = section === "comps" || section === "valuation" || section === "buyTarget";
+  const savedPromise = needsPeers ? Promise.resolve(null) : savedPeers(ticker);
+  const peersPromise = needsPeers
+    ? recoverOptionalSource(
+      loadPeers(ticker, financials.data, quote.data, forceRefresh),
+      {
+        data: { ...emptyPeerSet(), methodology: "Comparable-company data is temporarily unavailable." },
+        freshness: freshness("unavailable", null, null, "Comparable companies unavailable"),
+      },
+      () => sectionWarnings.push("Comparable companies could not be retrieved. Other company data remains available."),
+    )
+    : savedPromise.then((saved) => ({
+      data: saved!.peerSet,
+      freshness: freshness("unavailable", null, null, "Loads with Comps"),
+    }));
+  const risksPromise = section === "risks"
+    ? (!hasSecContact()
+      ? (() => {
+          sectionWarnings.push(SEC_RISKS_CONTACT_WARNING);
+          return Promise.resolve({
+            data: [] as CompanyRisk[],
+            freshness: freshness("unavailable", null, null, SEC_RISKS_CONTACT_WARNING),
+          });
+        })()
+      : recoverOptionalSource(
+        loadRisks(ticker, financials.data, forceRefresh),
+        {
+          data: [] as CompanyRisk[],
+          freshness: freshness("unavailable", null, null, "Filing risk disclosures unavailable"),
+        },
+        () => sectionWarnings.push("Filing risk disclosures could not be retrieved. Other company data remains available."),
+      ))
+    : Promise.resolve({ data: [] as CompanyRisk[], freshness: freshness("unavailable", null, null, "Loads with Risks") });
+  const newsPromise = section === "news"
+    ? loadNews(ticker, financials.data, forceRefresh)
+    : Promise.resolve({ data: emptyNewsFeed(), freshness: freshness("unavailable", null, null, "Loads with News") });
   const estimates = sectionIncludesEstimates(section)
-    ? await loadEstimates(ticker, financials.data, forceRefresh)
+    ? await recoverOptionalSource(
+      loadEstimates(ticker, financials.data, forceRefresh),
+      {
+        data: { ...emptyEstimates(ticker), provider: "Unavailable", disclosure: "Analyst estimates are currently unavailable." },
+        freshness: freshness("unavailable", null, null, "Analyst estimates unavailable"),
+      },
+      () => sectionWarnings.push("Analyst estimates are currently unavailable."),
+    )
     : { data: emptyEstimates(ticker), freshness: freshness("unavailable", null, null, "Loads with Earnings") };
-  const peers = section === "comps"
-    ? await loadPeers(ticker, financials.data, quote.data, forceRefresh)
-    : { data: emptyPeerSet(), freshness: freshness("unavailable", null, null, "Loads with Comps") };
-  const risks = section === "risks"
-    ? await loadRisks(ticker, financials.data, forceRefresh)
-    : { data: [] as CompanyRisk[], freshness: freshness("unavailable", null, null, "Loads with Risks") };
-  const news = section === "news"
-    ? await loadNews(ticker, financials.data, forceRefresh)
-    : { data: emptyNewsFeed(), freshness: freshness("unavailable", null, null, "Loads with News") };
+  const [saved, peers, risks, news] = await Promise.all([savedPromise, peersPromise, risksPromise, newsPromise]);
   if (!estimates.data) throw new SourceDataUnavailableError(`Analyst estimates are unavailable for ${ticker}.`);
   if (!peers.data) throw new SourceDataUnavailableError(`Comparable-company data is unavailable for ${ticker}.`);
   if (!risks.data) throw new SourceDataUnavailableError(`Risk disclosures are unavailable for ${ticker}.`);
@@ -582,7 +776,7 @@ export async function rebuildAnalysisSectionFromComponentCaches(rawTicker: strin
     analystEstimates: estimates.data,
     peerSet: peers.data,
     newsFeed: news.data,
-    warnings: financials.warnings,
+    warnings: [...financials.warnings, ...sectionWarnings],
   });
   const pageStatus = hasStaleSource([financials.freshness, quote.freshness, estimates.freshness, peers.freshness, risks.freshness, news.freshness]) ? "stale" : "live";
   const enriched = attachFreshness(analysis, pageStatus, {
@@ -593,23 +787,7 @@ export async function rebuildAnalysisSectionFromComponentCaches(rawTicker: strin
     news: news.freshness,
     risks: risks.freshness,
   });
-  return buildSectionSnapshot(enriched, section);
-}
-
-export async function loadResearchEvidence(rawTicker: string) {
-  const ticker = normalizeTicker(rawTicker);
-  return coordinateAnalysisBuild(`research-evidence:v1:${ticker}`, () => loadResearchEvidenceFromCaches(ticker));
-}
-
-async function loadResearchEvidenceFromCaches(ticker: string) {
-  const financials = await loadFinancials(ticker);
-  if (!financials.data) throw new FinancialDataUnavailableError(ticker);
-  try {
-    const risks = await loadRisks(ticker, financials.data);
-    return { data: { ...financials.data, filingRisks: risks.data ?? [] }, freshness: { financials: financials.freshness, excerpts: risks.freshness } };
-  } catch {
-    return { data: { ...financials.data, filingRisks: [] }, freshness: { financials: financials.freshness, excerpts: { status: "unavailable" } } };
-  }
+  return buildSectionSnapshot(markPeersPending(enriched, saved?.pending ?? false), section);
 }
 
 export async function rebuildAnalysisFromComponentCaches(
@@ -618,24 +796,59 @@ export async function rebuildAnalysisFromComponentCaches(
   persistSnapshot = requested == null,
 ) {
   const ticker = normalizeTicker(rawTicker);
-  const financials = await loadFinancials(ticker);
+  const [financialsResult, quoteResult] = await Promise.allSettled([
+    loadFinancials(ticker),
+    loadQuote(ticker, null, false, persistSnapshot),
+  ]);
+  if (financialsResult.status === "rejected") throw financialsResult.reason;
+  const financials = financialsResult.value;
   if (!financials.data) throw new FinancialDataUnavailableError(ticker);
+  if (quoteResult.status === "rejected") throw quoteResult.reason;
+  let quote = quoteResult.value;
+  if (!quote.data) throw new SourceDataUnavailableError(`A market quote is unavailable for ${ticker}.`);
+  if (!quote.cached && quote.freshness.status === "live") {
+    const stored = await writeComponentCache(
+      ticker,
+      financials.data.profile,
+      "quote",
+      quote.data,
+      COMPONENT_SOURCE_VERSIONS.quote,
+      CACHE_TTLS.quote,
+      quote.data.provider,
+      Date.now(),
+    );
+    quote = {
+      ...quote,
+      freshness: freshness("live", quote.data.as_of, stored?.freshUntil ?? null, quote.data.provider),
+    };
+  }
   const optionalWarnings: string[] = [];
   const optional = <T>(request: Promise<Loaded<T>>, data: T, label: string) => recoverOptionalSource(
     request,
     { data, freshness: freshness("unavailable", null, null, `${label} unavailable`) },
     () => optionalWarnings.push(`${label} could not be retrieved. Other company data remains available.`),
   );
-  const quoteRequest = loadQuote(ticker, financials.data);
-  const [quote, estimates, risks, news, peers] = await Promise.all([
-    quoteRequest,
-    optional(loadEstimates(ticker, financials.data), { ...emptyEstimates(ticker), provider: "Unavailable", disclosure: "Analyst estimates are temporarily unavailable." }, "Analyst estimates"),
-    optional(loadRisks(ticker, financials.data), [] as CompanyRisk[], "Filing risk disclosures"),
-    optional(loadNews(ticker, financials.data), emptyNewsFeed(), "News"),
-    quoteRequest.then((quote) => {
-      if (!quote.data) throw new SourceDataUnavailableError(`A market quote is unavailable for ${ticker}.`);
-      return optional(loadPeers(ticker, financials.data, quote.data), { ...emptyPeerSet(), methodology: "Comparable-company data is temporarily unavailable." }, "Comparable companies");
-    }),
+  const risksRequest = hasSecContact()
+    ? optional(loadRisks(ticker, financials.data), [] as CompanyRisk[], "Filing risk disclosures")
+    : (() => {
+        optionalWarnings.push(SEC_RISKS_CONTACT_WARNING);
+        return Promise.resolve({
+          data: [] as CompanyRisk[],
+          freshness: freshness("unavailable", null, null, SEC_RISKS_CONTACT_WARNING),
+        });
+      })();
+  const [estimates, risks, news, peers] = await Promise.all([
+    recoverOptionalSource(
+      loadEstimates(ticker, financials.data),
+      {
+        data: { ...emptyEstimates(ticker), provider: "Unavailable", disclosure: "Analyst estimates are currently unavailable." },
+        freshness: freshness("unavailable", null, null, "Analyst estimates unavailable"),
+      },
+      () => optionalWarnings.push("Analyst estimates are currently unavailable."),
+    ),
+    risksRequest,
+    optional(loadNews(ticker, financials.data, false, persistSnapshot), emptyNewsFeed(), "News"),
+    optional(loadPeers(ticker, financials.data, quote.data), { ...emptyPeerSet(), methodology: "Comparable-company data is temporarily unavailable." }, "Comparable companies"),
   ]);
   if (!quote.data) throw new SourceDataUnavailableError(`A market quote is unavailable for ${ticker}.`);
   if (!estimates.data) throw new SourceDataUnavailableError(`Analyst estimates are unavailable for ${ticker}.`);

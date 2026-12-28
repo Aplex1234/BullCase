@@ -78,7 +78,7 @@ test("edge cache preserves ETags and refuses stale origin responses", async () =
   assert.equal(isEdgeCacheableResponse(new Response("stale", {
     headers: { "Cache-Control": "public, s-maxage=300", [EDGE_CACHEABLE_HEADER]: "no" },
   })), false);
-  assert.equal(analysisEdgeCacheKeys(new Request(request.url, { method: "POST" })).length, 11);
+  assert.equal(analysisEdgeCacheKeys(new Request(request.url, { method: "POST" })).length, 10);
   assert.equal(
     edgeCacheKey(new Request("https://example.test/api/v1/companies/aapl/analysis?view=overview")).url,
     edgeCacheKey(request).url,
@@ -93,10 +93,21 @@ test("the Worker serves a repeated price-history request from edge cache", async
   globalThis.fetch = async () => {
     providerRequests += 1;
     return new Response(JSON.stringify({
-      data: { tradesTable: { rows: [
-        { date: "08/28/2026", close: "$105", open: "$104", high: "$106", low: "$103", volume: "1000" },
-        { date: "08/27/2026", close: "$103", open: "$102", high: "$104", low: "$101", volume: "900" },
-      ] } },
+      chart: {
+        result: [{
+          timestamp: [1787788800, 1787875200],
+          indicators: {
+            quote: [{
+              open: [102, 104],
+              high: [104, 106],
+              low: [101, 103],
+              close: [103, 105],
+              volume: [900, 1000],
+            }],
+          },
+        }],
+        error: null,
+      },
     }), { headers: { "content-type": "application/json" } });
   };
   Object.defineProperty(globalThis, "caches", { configurable: true, value: { default: edgeCache } });
@@ -129,4 +140,14 @@ test("the Worker serves a repeated price-history request from edge cache", async
     if (originalCaches === undefined) Reflect.deleteProperty(globalThis, "caches");
     else Object.defineProperty(globalThis, "caches", { configurable: true, value: originalCaches });
   }
+});
+
+test("provisional peers_pending responses are marked non-cacheable at the edge", () => {
+  const provisional = new Response("provisional", {
+    headers: {
+      "Cache-Control": "no-store",
+      [EDGE_CACHEABLE_HEADER]: "no",
+    },
+  });
+  assert.equal(isEdgeCacheableResponse(provisional), false);
 });

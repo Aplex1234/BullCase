@@ -1,4 +1,4 @@
-export type ProviderName = "SEC" | "Nasdaq" | "Yahoo Finance" | "Google News" | "Federal Reserve";
+export type ProviderName = "SEC" | "Nasdaq" | "Yahoo Finance" | "Google News" | "Federal Reserve" | "Wikipedia";
 export type ProviderErrorCategory =
   | "provider_unavailable"
   | "provider_throttled"
@@ -27,7 +27,7 @@ export class ApplicationError extends Error {
 
 export class InvalidTickerError extends ApplicationError {
   constructor(ticker: string) {
-    super("invalid_ticker", `Ticker ${ticker} was not found.`, 404);
+    super("invalid_ticker", `No US-listed company uses the ticker ${ticker}.`, 404);
     this.name = "InvalidTickerError";
   }
 }

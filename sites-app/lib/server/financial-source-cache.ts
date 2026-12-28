@@ -1,8 +1,36 @@
 import type { FinancialFingerprint, FinancialSource } from "./analysis.ts";
-import { byteLength, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
-import { CACHE_TTLS } from "./cache-policy.ts";
+import { byteLength, cacheIdentity, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
+import { CACHE_TTLS, HOT_ANALYSIS_TTL_MS } from "./cache-policy.ts";
 import { recordCacheEvent } from "./cache-telemetry.ts";
-import { NORMALIZATION_VERSION } from "./model-versions.ts";
+import { FINANCIAL_CACHE_VERSION } from "./model-versions.ts";
+
+const MEMORY_FINANCIAL_MAX_ENTRIES = 32;
+const memoryFinancialCache = new Map<string, { expiresAt: number; entry: CachedFinancialSource }>();
+
+function rememberFinancialSource(ticker: string, cached: CachedFinancialSource, now = Date.now()) {
+  const key = ticker.trim().toUpperCase();
+  memoryFinancialCache.delete(key);
+  memoryFinancialCache.set(key, { expiresAt: now + HOT_ANALYSIS_TTL_MS, entry: cached });
+  while (memoryFinancialCache.size > MEMORY_FINANCIAL_MAX_ENTRIES) {
+    const oldest = memoryFinancialCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    memoryFinancialCache.delete(oldest);
+  }
+}
+
+function readHotMemoryFinancialSource(ticker: string, now = Date.now()): CachedFinancialSource | null {
+  const key = ticker.trim().toUpperCase();
+  const memory = memoryFinancialCache.get(key);
+  if (!memory || memory.entry.normalizationVersion !== FINANCIAL_CACHE_VERSION) return null;
+  if (memory.expiresAt <= now) return null;
+  memoryFinancialCache.delete(key);
+  memoryFinancialCache.set(key, memory);
+  return { ...memory.entry, isFresh: Date.parse(memory.entry.freshUntil) > now };
+}
+
+export function hasFreshMemoryFinancialSource(ticker: string, now = Date.now()): boolean {
+  return Boolean(readHotMemoryFinancialSource(ticker, now)?.isFresh);
+}
 
 type FinancialRow = {
   company_id: string;
@@ -37,9 +65,15 @@ export function hasSameFinancialFingerprint(cached: Pick<CachedFinancialSource, 
 
 export async function readFinancialSourceCache(ticker: string): Promise<CachedFinancialSource | null> {
   const startedAt = Date.now();
-  const db = await getCacheDatabase();
-  if (!db) return null;
   const normalizedTicker = ticker.trim().toUpperCase();
+  const hot = readHotMemoryFinancialSource(normalizedTicker, startedAt);
+  if (hot) return hot;
+  const db = await getCacheDatabase();
+  if (!db) {
+    const memory = memoryFinancialCache.get(normalizedTicker);
+    if (!memory || memory.entry.normalizationVersion !== FINANCIAL_CACHE_VERSION) return null;
+    return { ...memory.entry, isFresh: Date.parse(memory.entry.freshUntil) > startedAt };
+  }
   const row = await db.prepare(`
     SELECT nf.company_id, l.id AS listing_id, nf.profile_json, nf.annual_json,
       nf.quarterly_json, nf.filings_json, nf.risks_json, nf.normalization_version,
@@ -49,7 +83,7 @@ export async function readFinancialSourceCache(ticker: string): Promise<CachedFi
     WHERE l.ticker = ? COLLATE NOCASE
     ORDER BY l.is_primary DESC LIMIT 1
   `).bind(normalizedTicker).first<FinancialRow>();
-  if (!row || row.normalization_version !== NORMALIZATION_VERSION) {
+  if (!row || row.normalization_version !== FINANCIAL_CACHE_VERSION) {
     await recordCacheEvent(db, { listingId: row?.listing_id, ticker: normalizedTicker, component: "financials", outcome: row ? "version_miss" : "miss", durationMs: Date.now() - startedAt });
     return null;
   }
@@ -63,8 +97,7 @@ export async function readFinancialSourceCache(ticker: string): Promise<CachedFi
     };
     if (!source.profile?.cik || source.periods.length < 3) throw new Error("Cached normalized financials are incomplete");
     const isFresh = Date.parse(row.fresh_until) > Date.now();
-    await recordCacheEvent(db, { listingId: row.listing_id, ticker: normalizedTicker, component: "financials", outcome: isFresh ? "hit" : "stale", durationMs: Date.now() - startedAt, jsonBytes: byteLength(row.annual_json) + byteLength(row.quarterly_json) });
-    return {
+    const cached: CachedFinancialSource = {
       source,
       companyId: row.company_id,
       listingId: row.listing_id,
@@ -75,6 +108,9 @@ export async function readFinancialSourceCache(ticker: string): Promise<CachedFi
       freshUntil: row.fresh_until,
       isFresh,
     };
+    rememberFinancialSource(normalizedTicker, cached);
+    await recordCacheEvent(db, { listingId: row.listing_id, ticker: normalizedTicker, component: "financials", outcome: isFresh ? "hit" : "stale", durationMs: Date.now() - startedAt, jsonBytes: byteLength(row.annual_json) + byteLength(row.quarterly_json) });
+    return cached;
   } catch (error) {
     await recordCacheEvent(db, { listingId: row.listing_id, ticker: normalizedTicker, component: "financials", outcome: "corrupt", error: error instanceof Error ? error.message : "Invalid financial cache" });
     return null;
@@ -88,11 +124,26 @@ function fingerprintFromSource(source: FinancialSource): FinancialFingerprint {
 
 export async function writeFinancialSourceCache(ticker: string, source: FinancialSource, now = new Date()) {
   const startedAt = Date.now();
-  const db = await getCacheDatabase();
-  if (!db) return null;
   const timestamp = now.toISOString();
-  const identity = await ensureIdentity(db, ticker, source.profile, timestamp);
   const fingerprint = fingerprintFromSource(source);
+  const freshUntil = new Date(now.getTime() + CACHE_TTLS.financial_check).toISOString();
+  const db = await getCacheDatabase();
+  if (!db) {
+    const identity = cacheIdentity(source.profile, ticker);
+    rememberFinancialSource(identity.ticker, {
+      source,
+      companyId: identity.companyId,
+      listingId: identity.listingId,
+      normalizationVersion: FINANCIAL_CACHE_VERSION,
+      sourceFingerprint: fingerprint.accessionNumber,
+      sourceFilingAt: fingerprint.filingDate,
+      normalizedAt: timestamp,
+      freshUntil,
+      isFresh: true,
+    });
+    return { ...identity, fingerprint, normalizedAt: timestamp, freshUntil };
+  }
+  const identity = await ensureIdentity(db, ticker, source.profile, timestamp);
   const annualJson = JSON.stringify(source.periods);
   const quarterlyJson = JSON.stringify(source.quarterlyPeriods);
   const filingsJson = JSON.stringify(source.filings);
@@ -103,7 +154,6 @@ export async function writeFinancialSourceCache(ticker: string, source: Financia
     annual: source.periods.at(-1)?.provenance ?? {},
     quarterly: source.quarterlyPeriods.at(-1)?.provenance ?? {},
   });
-  const freshUntil = new Date(now.getTime() + CACHE_TTLS.financial_check).toISOString();
   const jsonBytes = [profileJson, annualJson, quarterlyJson, filingsJson, risksJson, latestJson, provenanceJson]
     .reduce((sum, value) => sum + byteLength(value), 0);
   await db.prepare(`
@@ -122,9 +172,20 @@ export async function writeFinancialSourceCache(ticker: string, source: Financia
       updated_at=excluded.updated_at
   `).bind(
     identity.companyId, profileJson, annualJson, quarterlyJson, filingsJson, risksJson,
-    latestJson, provenanceJson, NORMALIZATION_VERSION, fingerprint.accessionNumber,
+    latestJson, provenanceJson, FINANCIAL_CACHE_VERSION, fingerprint.accessionNumber,
     fingerprint.filingDate, timestamp, freshUntil, timestamp,
   ).run();
+  rememberFinancialSource(identity.ticker, {
+    source,
+    companyId: identity.companyId,
+    listingId: identity.listingId,
+    normalizationVersion: FINANCIAL_CACHE_VERSION,
+    sourceFingerprint: fingerprint.accessionNumber,
+    sourceFilingAt: fingerprint.filingDate,
+    normalizedAt: timestamp,
+    freshUntil,
+    isFresh: true,
+  }, now.getTime());
   await recordCacheEvent(db, { listingId: identity.listingId, ticker: identity.ticker, component: "financials", outcome: "refresh_success", durationMs: Date.now() - startedAt, jsonBytes, provider: "SEC EDGAR" });
   return { ...identity, fingerprint, normalizedAt: timestamp, freshUntil };
 }
@@ -137,6 +198,8 @@ export async function extendFinancialFreshness(ticker: string, cached: CachedFin
     UPDATE normalized_financial_cache SET source_fingerprint=?, source_filing_at=?,
       fresh_until=?, updated_at=? WHERE company_id=?
   `).bind(fingerprint.accessionNumber, fingerprint.filingDate, freshUntil, now.toISOString(), cached.companyId).run();
+  const extended = { ...cached, sourceFingerprint: fingerprint.accessionNumber, sourceFilingAt: fingerprint.filingDate, freshUntil, isFresh: true };
+  rememberFinancialSource(ticker, extended, now.getTime());
   await recordCacheEvent(db, { listingId: cached.listingId, ticker: ticker.trim().toUpperCase(), component: "financials", outcome: "filing_unchanged" });
-  return { ...cached, sourceFingerprint: fingerprint.accessionNumber, sourceFilingAt: fingerprint.filingDate, freshUntil, isFresh: true };
+  return extended;
 }

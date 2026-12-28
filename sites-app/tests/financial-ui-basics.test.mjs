@@ -35,7 +35,10 @@ const TERMINAL_SOURCE_FILES = [
   "../../frontend/components/CompanyHeader.tsx",
   "../../frontend/components/CompanySearch.tsx",
   "../../frontend/components/TerminalHeader.tsx",
-  "../../frontend/components/TerminalNavigation.tsx",
+  "../../frontend/components/CompanyWorkspace.tsx",
+  "../../frontend/components/HomeView.tsx",
+  "../../frontend/components/OverviewView.tsx",
+  "../../frontend/lib/routes.ts",
   "../../frontend/hooks/useCompanyAnalysis.ts",
   "../../frontend/hooks/useSecuritySearch.ts",
   "../../frontend/hooks/useTerminalTheme.ts",
@@ -61,9 +64,7 @@ test("keeps the initial terminal and stylesheet within performance budgets", asy
   const terminalSource = await readTerminalSources();
   const newsSource = await readFile(new URL("../../frontend/components/NewsView.tsx", import.meta.url), "utf8");
   const valuationSource = await readFile(new URL("../../frontend/components/MultipleValuationView.tsx", import.meta.url), "utf8");
-  const carbonStyles = await readFile(new URL("../app/carbon.scss", import.meta.url), "utf8");
   assert.doesNotMatch(`${terminalSource}\n${newsSource}\n${valuationSource}`, /from "@carbon\/icons-react"/);
-  assert.doesNotMatch(carbonStyles, /@use "@carbon\/styles\/scss\/components\/notification";/);
 });
 
 test("serves repeat analysis reads from a bounded short-lived hot cache", () => {

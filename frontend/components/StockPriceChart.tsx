@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Area,
-  Bar,
   CartesianGrid,
   ComposedChart,
   ResponsiveContainer,
@@ -13,8 +12,9 @@ import {
 } from "recharts";
 
 import { fetchStockPriceHistory } from "@/lib/api";
-import { money, percent } from "@/lib/format";
+import { changeTone, money, signedPercent } from "@/lib/format";
 import type { StockPriceHistory } from "@/lib/types";
+import { CHART_TOOLTIP } from "../lib/chart-theme";
 
 type ChartRange = "1d" | "1w" | "1m" | "3m" | "6m" | "1y" | "5y" | "max";
 type SourceRange = "1d" | "1y" | "5y" | "max";
@@ -55,11 +55,6 @@ const marketSessionFormatter = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
   timeZone: "America/New_York",
 });
-const compactNumberFormatter = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
 function readableDate(value: string): string {
   const timestamp = value.includes("T") ? value : `${value}T00:00:00Z`;
   return readableDateFormatter.format(new Date(timestamp));
@@ -146,72 +141,61 @@ export function StockPriceChart({ ticker }: { ticker: string }) {
   const high = points.length ? Math.max(...points.map((point) => point.high)) : null;
   const low = points.length ? Math.min(...points.map((point) => point.low)) : null;
   const positive = (absoluteChange ?? 0) >= 0;
-  const compactNumber = (value: number) => compactNumberFormatter.format(value);
   const axisDate = (value: string) => {
     if (range === "1d") return intradayAxisFormatter.format(new Date(value));
     if (range === "5y" || range === "max") return new Date(`${value}T00:00:00Z`).getUTCFullYear().toString();
     return readableDate(value).replace(/, \d{4}/, "");
   };
 
+  const tone = changeTone(absoluteChange);
+  const lineColor = positive ? "var(--up)" : "var(--down)";
+
   return (
-    <section className="market-chart-section">
-      <div className="market-chart-heading">
-        <div>
-          <span>MARKET PERFORMANCE</span>
-          <h3>{ticker} price history</h3>
-          <p>{history ? `${history.provider}, through ${range === "1d" ? readableIntradayTime(history.as_of) : readableDate(history.as_of)}` : `Loading delayed ${range === "1d" ? "intraday" : "daily"} prices`}</p>
-        </div>
-        <div className="range-selector" aria-label="Price chart range">
+    <section className="price-chart" aria-labelledby="price-chart-title">
+      <div className="section-heading">
+        <h2 id="price-chart-title">Share price</h2>
+        {history && <p><span className={`change ${tone}`}>{signedPercent(percentageChange, 1)}</span> over this period</p>}
+        <div className="segmented" role="group" aria-label="Price chart range">
           {RANGE_LABELS.map((item) => (
-            <button key={item.key} type="button" className={range === item.key ? "active" : ""} aria-pressed={range === item.key} onClick={() => setRange(item.key)}>{item.label}</button>
+            <button key={item.key} type="button" aria-pressed={range === item.key} onClick={() => setRange(item.key)}>{item.label}</button>
           ))}
         </div>
       </div>
-
       {error ? (
-        <div className="market-chart-message"><strong>Price chart unavailable</strong><span>{error}</span></div>
+        <div className="chart-message"><strong>No price chart right now</strong><span>{error}</span></div>
       ) : !history ? (
-        <div className="market-chart-loading"><span /><span /><span /></div>
+        <div className="deferred-panel" role="status" aria-label="Loading prices" />
       ) : (
         <>
-          <div className="market-stat-row">
-            <div><span>{range === "1d" ? "LATEST PRICE" : "LAST CLOSE"}</span><strong>{money(latest?.close)}</strong></div>
-            <div><span>PERIOD CHANGE</span><strong className={positive ? "positive" : "negative"}>{absoluteChange == null ? "N/A" : `${absoluteChange >= 0 ? "+" : ""}${money(absoluteChange)} (${percent(percentageChange)})`}</strong></div>
-            <div><span>PERIOD HIGH</span><strong>{money(high)}</strong></div>
-            <div><span>PERIOD LOW</span><strong>{money(low)}</strong></div>
-          </div>
-          <div className="market-chart-canvas" role="img" aria-label={`${ticker} price chart for the selected ${range} range${range === "1d" ? ", including extended hours" : ""}`}>
-            <ResponsiveContainer width="100%" height={340}>
-              <ComposedChart data={chartPoints} margin={{ top: 18, right: 16, bottom: 2, left: 0 }}>
-                <CartesianGrid stroke="var(--bullcase-grid)" vertical={false} />
-                <XAxis dataKey="date" minTickGap={56} tickLine={false} axisLine={{ stroke: "var(--bullcase-line-strong)" }} tickFormatter={(value) => axisDate(String(value))} />
-                <YAxis yAxisId="price" domain={["auto", "auto"]} tickLine={false} axisLine={false} width={70} tickFormatter={(value) => money(Number(value), 0)} />
-                <YAxis yAxisId="volume" hide domain={[0, (dataMax: number) => dataMax * 5]} />
+          <div role="img" aria-label={`${ticker} share price, ${money(first?.close)} to ${money(latest?.close)}, high ${money(high)}, low ${money(low)}${range === "1d" ? ", including extended hours" : ""}`}>
+            <ResponsiveContainer width="100%" height={320}>
+              <ComposedChart data={chartPoints} margin={{ top: 12, right: 0, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke="var(--grid)" vertical={false} />
+                <XAxis dataKey="date" minTickGap={56} tickMargin={8} tickLine={false} axisLine={{ stroke: "var(--line-strong)" }} tickFormatter={(value) => axisDate(String(value))} />
+                <YAxis orientation="right" domain={["auto", "auto"]} tickLine={false} axisLine={false} width={58} tickFormatter={(value) => money(Number(value), (high ?? 0) < 20 ? 2 : 0)} />
                 <Tooltip
                   labelFormatter={(value) => range === "1d" ? readableIntradayTime(String(value)) : readableDate(String(value))}
-                  formatter={(value, name) => name === "Volume" ? [compactNumber(Number(value)), "Volume"] : [money(Number(value)), String(name)]}
-                  contentStyle={{ borderRadius: 10, border: "1px solid var(--bullcase-line-strong)", boxShadow: "var(--bullcase-shadow)", background: "var(--bullcase-panel)", color: "var(--bullcase-ink)" }}
+                  formatter={(value, name) => [money(Number(value)), String(name)]}
+                  contentStyle={CHART_TOOLTIP}
                 />
-                <Bar yAxisId="volume" dataKey="volume" name="Volume" fill="var(--bullcase-muted)" opacity={0.16} isAnimationActive={false} />
                 {range === "1d" ? (
                   <>
-                    <Area yAxisId="price" type="monotone" dataKey="regularClose" name="Regular session" stroke={positive ? "var(--bullcase-positive)" : "var(--bullcase-negative)"} fill={positive ? "var(--bullcase-positive)" : "var(--bullcase-negative)"} fillOpacity={0.08} strokeWidth={2.4} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-                    <Area yAxisId="price" type="monotone" dataKey="extendedClose" name="Extended hours" stroke="var(--bullcase-extended)" fill="var(--bullcase-extended)" fillOpacity={0.06} strokeWidth={2.1} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    <Area type="linear" dataKey="regularClose" name="Regular session" stroke={lineColor} fill={lineColor} fillOpacity={0.08} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    <Area type="linear" dataKey="extendedClose" name="Extended hours" stroke="var(--ink-3)" fill="var(--ink-3)" fillOpacity={0.06} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                   </>
                 ) : (
-                  <Area yAxisId="price" type="monotone" dataKey="close" name="Close" stroke={positive ? "var(--bullcase-positive)" : "var(--bullcase-negative)"} fill={positive ? "var(--bullcase-positive)" : "var(--bullcase-negative)"} fillOpacity={0.09} strokeWidth={2.3} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                  <Area type="linear" dataKey="close" name="Close" stroke={lineColor} fill={lineColor} fillOpacity={0.08} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                 )}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-          <div className="market-chart-foot">
+          <div className="chart-foot">
             {range === "1d" ? (
-              <div className="market-session-legend" aria-label="Trading session colors">
-                <span><i className={positive ? "regular positive" : "regular negative"} />Regular session</span>
-                <span><i className="extended" />Pre-market / after-hours</span>
+              <div className="chart-legend" aria-label="Trading session colors">
+                <span><i style={{ background: lineColor }} />Regular session</span>
+                <span><i style={{ background: "var(--ink-3)" }} />Pre-market / after-hours</span>
               </div>
-            ) : null}
-            <a href={history.source_url} target="_blank" rel="noreferrer">View price source</a>
+            ) : <span>High {money(high)}, low {money(low)}</span>}
           </div>
         </>
       )}

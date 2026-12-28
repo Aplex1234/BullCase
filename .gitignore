@@ -19,3 +19,7 @@ output/playwright/
 .vite/
 backend/
 output/
+
+# Private copy of Node.js saved by "Start BullCase"
+.node/
+.node-download/
