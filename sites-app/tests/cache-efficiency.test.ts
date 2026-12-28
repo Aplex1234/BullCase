@@ -78,7 +78,7 @@ test("edge cache preserves ETags and refuses stale origin responses", async () =
   assert.equal(isEdgeCacheableResponse(new Response("stale", {
     headers: { "Cache-Control": "public, s-maxage=300", [EDGE_CACHEABLE_HEADER]: "no" },
   })), false);
-  assert.equal(analysisEdgeCacheKeys(new Request(request.url, { method: "POST" })).length, 11);
+  assert.equal(analysisEdgeCacheKeys(new Request(request.url, { method: "POST" })).length, 10);
   assert.equal(
     edgeCacheKey(new Request("https://example.test/api/v1/companies/aapl/analysis?view=overview")).url,
     edgeCacheKey(request).url,

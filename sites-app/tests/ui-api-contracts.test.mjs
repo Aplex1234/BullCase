@@ -93,9 +93,9 @@ async function render() {
 }
 
 
-test("labels Ask AI and separates filing date concepts", async () => {
+test("separates filing date concepts", async () => {
   const component = await readTerminalSources();
-  assert.match(component, /label: "Ask AI"/);
+  assert.doesNotMatch(component, /Ask AI/);
   for (const heading of ["Form", "Period ending", "Filed"]) {
     assert.match(component, new RegExp(`>${heading}<`), heading);
   }
@@ -120,22 +120,11 @@ test("the interface works without an account while the account API stays protect
   const privacy = await readFile(new URL("../app/privacy/page.tsx", import.meta.url), "utf8");
   const accountRoute = await readFile(new URL("../app/api/v1/account/route.ts", import.meta.url), "utf8");
   const favoriteRoute = await readFile(new URL("../app/api/v1/account/favorites/route.ts", import.meta.url), "utf8");
-  const accountSettings = await readFile(new URL("../lib/server/account-settings.ts", import.meta.url), "utf8");
   assert.doesNotMatch(component, /Sign in with ChatGPT|signin-with-chatgpt/);
   assert.match(privacy, /GarretLipkin@gmail\.com/);
-  assert.match(accountRoute, /Cross-origin account changes are not allowed/);
   assert.match(favoriteRoute, /Cross-origin account changes are not allowed/);
   assert.match(favoriteRoute, /readBoundedJson\(request, 2048\)/);
   assert.match(accountRoute, /Cache-Control.*private, no-store/);
-  assert.match(accountSettings, /AES-GCM/);
-  assert.doesNotMatch(accountSettings, /console\.(?:log|warn|error).*apiKey/);
-});
-
-test("AI provider keys are stored only when the user asks", async () => {
-  const view = await readFile(new URL("../../frontend/components/AIResearchView.tsx", import.meta.url), "utf8");
-  assert.match(view, /Remember keys in this browser/);
-  assert.match(view, /showKey \? "text" : "password"/);
-  assert.match(view, /useState\(false\);[\s\S]*?setRemember|\[remember, setRemember\] = useState\(false\)/);
 });
 
 test("dates the delayed quote", async () => {

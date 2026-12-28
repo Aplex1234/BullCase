@@ -9,7 +9,6 @@ export const COMPANY_PAGES: Array<{ key: AnalysisSection; slug: string; label: s
   { key: "news", slug: "news", label: "News" },
   { key: "filings", slug: "filings", label: "Filings" },
   { key: "risks", slug: "risks", label: "Risks" },
-  { key: "research", slug: "ask", label: "Ask AI" },
 ];
 
 /** Pages that were folded into another one. Old links still land in the right place. */

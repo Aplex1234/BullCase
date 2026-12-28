@@ -790,22 +790,6 @@ export async function rebuildAnalysisSectionFromComponentCaches(rawTicker: strin
   return buildSectionSnapshot(markPeersPending(enriched, saved?.pending ?? false), section);
 }
 
-export async function loadResearchEvidence(rawTicker: string) {
-  const ticker = normalizeTicker(rawTicker);
-  return coordinateAnalysisBuild(`research-evidence:v1:${ticker}`, () => loadResearchEvidenceFromCaches(ticker));
-}
-
-async function loadResearchEvidenceFromCaches(ticker: string) {
-  const financials = await loadFinancials(ticker);
-  if (!financials.data) throw new FinancialDataUnavailableError(ticker);
-  try {
-    const risks = await loadRisks(ticker, financials.data);
-    return { data: { ...financials.data, filingRisks: risks.data ?? [] }, freshness: { financials: financials.freshness, excerpts: risks.freshness } };
-  } catch {
-    return { data: { ...financials.data, filingRisks: [] }, freshness: { financials: financials.freshness, excerpts: { status: "unavailable" } } };
-  }
-}
-
 export async function rebuildAnalysisFromComponentCaches(
   rawTicker: string,
   requested?: Partial<DcfAssumptions>,

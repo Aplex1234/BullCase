@@ -30,7 +30,7 @@ import {
 import { EDGE_CACHEABLE_HEADER } from "@/lib/server/edge-cache";
 import { InvalidRequestError, toPublicApiError } from "@/lib/server/provider-errors";
 
-const SECTION_VIEWS = new Set<AnalysisSection>(["financials", "valuation", "buyTarget", "comps", "earnings", "news", "filings", "risks", "research"]);
+const SECTION_VIEWS = new Set<AnalysisSection>(["financials", "valuation", "buyTarget", "comps", "earnings", "news", "filings", "risks"]);
 const MANUAL_REFRESH_COOLDOWN_MS = 60_000;
 
 function requestedAnalysisView(request: Request) {

@@ -107,7 +107,7 @@ export type ComparableCompany = {
   }>;
 };
 
-export type AnalysisSection = "overview" | "financials" | "valuation" | "buyTarget" | "comps" | "earnings" | "news" | "filings" | "risks" | "research";
+export type AnalysisSection = "overview" | "financials" | "valuation" | "buyTarget" | "comps" | "earnings" | "news" | "filings" | "risks";
 
 export type NewsItem = {
   id: string;

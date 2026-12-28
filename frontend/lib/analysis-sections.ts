@@ -10,7 +10,6 @@ export const ANALYSIS_SECTIONS: AnalysisSection[] = [
   "news",
   "filings",
   "risks",
-  "research",
 ];
 
 export type DeferredSection = Exclude<AnalysisSection, "overview">;

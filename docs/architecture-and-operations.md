@@ -90,8 +90,6 @@ Signed-in requests use a Worker-stamped hash of the account's Site user ID, so u
 | Searches | 50 per minute per identity, also counted in general requests |
 | Manual refresh requests | 5 per hour per identity, also counted in general requests |
 | Cold analysis builds | 10 per minute per identity |
-| AI Research requests | 5 per minute per identity |
-| Shared AI Research requests | 100 per day across the Site |
 | Same-ticker manual refresh cooldown | 60 seconds |
 | SEC request starts | At most 8 per second, with a bounded wait queue |
 
@@ -157,6 +155,5 @@ When the hosting platform invokes the scheduled Worker handler, it refreshes due
 - Peer selection is explainable but heuristic. It uses product, business-model, classification, filing, and size evidence; diversified-company segment exposure is approximate, and the relevance floor may return fewer peers.
 - News aggregation is filtered and capped; it is not an exhaustive media archive.
 - Bundled full financial fallbacks exist only for AAPL, NVDA, and COST and are intentionally dated.
-- The AI Research page is a disabled preview. No LLM provider or filing citation index is configured.
 - D1 outages reduce persistent caching and cross-instance traffic coordination even though stale or isolate-local fallbacks may keep some requests available.
 - BullCase is an educational research tool, not investment advice. Source filings and model assumptions still require human review.

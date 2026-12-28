@@ -3,7 +3,7 @@ const EDGE_CACHE_STATUS_HEADER = "x-bullcase-edge-cache";
 
 const ANALYSIS_VIEWS = new Set([
   "overview", "financials", "valuation", "buyTarget", "comps",
-  "earnings", "news", "filings", "risks", "research",
+  "earnings", "news", "filings", "risks",
 ]);
 const PRICE_RANGES = new Set(["1d", "1y", "5y", "max"]);
 

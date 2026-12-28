@@ -36,13 +36,11 @@ const LOCAL_REQUEST_LIMITS: Record<RequestLimitKind, { limit: number; windowMs: 
   "manual-refresh": { limit: 60, windowMs: 60 * 60_000 },
   "cold-build": { limit: 200, windowMs: 60_000 },
 };
-const RESEARCH_USER_LIMIT = { limit: 5, windowMs: 60_000 };
-const RESEARCH_SHARED_LIMIT = { limit: 100, windowMs: 86_400_000 };
 
 export type RateLimitUsage = {
   capturedAt: string;
   buckets: Array<{
-    kind: RequestLimitKind | "ai-research" | "ai-research-shared";
+    kind: RequestLimitKind;
     used: number;
     limit: number;
     remaining: number;
@@ -147,35 +145,16 @@ export async function enforceRequestLimit(request: Request, kind: RequestLimitKi
   if (!result.allowed) throw new RequestRateLimitError(kind, result.retryAfterSeconds);
 }
 
-// Paid requests fail closed if shared accounting is unavailable. No chat text is stored.
-export async function enforceResearchLimit(request: Request) {
-  const db = await getCacheDatabase();
-  if (!db) throw new Error("AI Research requires shared request limits. Storage is unavailable.");
-  const identity = await requestIdentity(request);
-  const now = Date.now();
-  for (const [key, { limit, windowMs }] of [[identity, RESEARCH_USER_LIMIT], ["global", RESEARCH_SHARED_LIMIT]] as const) {
-    const expires = Math.floor(now / windowMs) * windowMs + windowMs;
-    const result = await db.prepare(`INSERT INTO request_rate_limits (counter_key, request_count, expires_at) VALUES (?, 1, ?)
-      ON CONFLICT(counter_key) DO UPDATE SET request_count=request_rate_limits.request_count + 1
-      WHERE request_rate_limits.request_count < ?`).bind(bucketKey("ai-research", key, windowMs, now), new Date(expires).toISOString(), limit).run();
-    if ((result.meta?.changes ?? 0) < 1) throw new RequestRateLimitError("general", Math.ceil((expires - now) / 1000));
-  }
-}
-
 export async function readRateLimitUsageForUser(userId: string): Promise<RateLimitUsage> {
   const db = await getCacheDatabase();
   if (!db) throw new Error("Request limit storage is unavailable.");
   const now = Date.now();
   const identity = await userIdentity(userId);
-  const definitions = [
-    ...Object.entries(REQUEST_LIMITS).map(([kind, profile]) => ({
-      kind: kind as RequestLimitKind,
-      key: bucketKey(`request:${kind}`, identity, profile.windowMs, now),
-      ...profile,
-    })),
-    { kind: "ai-research" as const, key: bucketKey("ai-research", identity, RESEARCH_USER_LIMIT.windowMs, now), ...RESEARCH_USER_LIMIT },
-    { kind: "ai-research-shared" as const, key: bucketKey("ai-research", "global", RESEARCH_SHARED_LIMIT.windowMs, now), ...RESEARCH_SHARED_LIMIT },
-  ];
+  const definitions = Object.entries(REQUEST_LIMITS).map(([kind, profile]) => ({
+    kind: kind as RequestLimitKind,
+    key: bucketKey(`request:${kind}`, identity, profile.windowMs, now),
+    ...profile,
+  }));
   const rows = await db.prepare(`SELECT counter_key, request_count FROM request_rate_limits WHERE counter_key IN (${definitions.map(() => "?").join(", ")})`)
     .bind(...definitions.map((item) => item.key)).all<{ counter_key: string; request_count: number }>();
   const counts = new Map((rows.results ?? []).map((row) => [row.counter_key, row.request_count]));

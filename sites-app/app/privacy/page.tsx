@@ -18,13 +18,10 @@ export default function PrivacyPage() {
         <p>There is no sign-in. BullCase does not ask for your name or email, and it has no ads or analytics.</p>
 
         <h2>What stays in your browser</h2>
-        <p>Your watchlist, up to five recent companies, valuation assumptions and theme are saved in this browser&rsquo;s local storage. So are AI provider keys, but only if you choose to remember them. Clear your site data to remove all of it.</p>
+        <p>Your watchlist, up to five recent companies, valuation assumptions and theme are saved in this browser&rsquo;s local storage. Clear your site data to remove all of it.</p>
 
         <h2>What the server keeps</h2>
         <p>The BullCase server runs on your own computer when you use it locally. It keeps a cache of public company data, how often each company was opened, short-lived request counters, and basic error logs.</p>
-
-        <h2>AI Research and provider keys</h2>
-        <p>When you ask a question, BullCase sends it, the recent conversation, your key, and the company&rsquo;s financial evidence to the provider you picked: OpenRouter, Groq or Google AI Studio. Their terms apply to what they receive. BullCase does not save conversations.</p>
 
         <h2>Outside services</h2>
         <ul>
@@ -34,7 +31,7 @@ export default function PrivacyPage() {
         </ul>
 
         <h2>Questions</h2>
-        <p>Email <a href="mailto:GarretLipkin@gmail.com">GarretLipkin@gmail.com</a>. Never include an API key.</p>
+        <p>Email <a href="mailto:GarretLipkin@gmail.com">GarretLipkin@gmail.com</a>.</p>
       </article>
     </main>
   );

@@ -72,7 +72,7 @@ export function compactShares(value: number | null | undefined): string {
 
 export function percent(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
-  return `${(value * 100).toFixed(digits)}%`;
+  return `${(value * 100).toFixed(digits)}%`.replace("-", "\u2212");
 }
 
 export function multiple(value: number | null | undefined): string {

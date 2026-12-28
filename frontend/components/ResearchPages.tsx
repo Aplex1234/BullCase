@@ -17,7 +17,6 @@ import { DeferredPanel, SectionHeading, TableScroll } from "./PagePrimitives";
 const FinancialExplorer = lazy(() => import("./FinancialExplorer").then((module) => ({ default: module.FinancialExplorer })));
 const ValuationView = lazy(() => import("./ValuationView").then((module) => ({ default: module.ValuationView })));
 const NewsView = lazy(() => import("./NewsView").then((module) => ({ default: module.NewsView })));
-const AIResearchView = lazy(() => import("./AIResearchView").then((module) => ({ default: module.AIResearchView })));
 
 type DeferredPage = Exclude<AnalysisSection, "overview">;
 
@@ -71,7 +70,6 @@ export function ResearchPages({ page, analysis, onSelectCompany, onSelectPage, l
       {page === "financials" && <FinancialsView analysis={analysis} />}
       {page === "valuation" && <ValuationView analysis={analysis} />}
       {page === "news" && <NewsView analysis={analysis} onRetry={() => onRetrySection("news")} />}
-      {page === "research" && <div className="page-stack"><AIResearchView key={analysis.company.ticker} ticker={analysis.company.ticker} companyName={analysis.company.name} /></div>}
     </Suspense>
   );
 }
