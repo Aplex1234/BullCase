@@ -222,26 +222,32 @@ async function findIndustryPeers(
   const targetSectorNorm = normalizeLabel(target.sector);
   const needsDisambiguation = /semiconductor|software|business services|conglomerates|miscellaneous|peripheral|industrial specialties/.test(targetIndustryNorm);
 
-  let wikiLookups = 0;
-  const enriched: PeerCandidateInput[] = [];
-  for (const candidate of initial) {
+  const wikiTargets: Array<{ index: number; candidate: PeerCandidateInput }> = [];
+  for (let index = 0; index < initial.length; index += 1) {
+    const candidate = initial[index];
     const hasEvidence = Boolean(candidate.reviewedReason) || Boolean(candidate.evidence?.length);
     const exactSpecificMatch = !needsDisambiguation
       && Boolean(targetIndustryNorm)
       && normalizeLabel(candidate.industry) === targetIndustryNorm
       && Boolean(targetSectorNorm)
       && normalizeLabel(candidate.sector) === targetSectorNorm;
-    if (hasEvidence || exactSpecificMatch || wikiLookups >= 3) {
-      enriched.push(candidate);
-      continue;
-    }
-    wikiLookups += 1;
-    const wiki = await fetchWikipediaCompanyDescription(candidate.name, [], candidate.ticker).catch(() => null);
-    enriched.push({
+    if (hasEvidence || exactSpecificMatch || wikiTargets.length >= 3) continue;
+    wikiTargets.push({ index, candidate });
+  }
+  const wikiResults = await Promise.all(
+    wikiTargets.map(({ candidate }) =>
+      fetchWikipediaCompanyDescription(candidate.name, [], candidate.ticker).catch(() => null),
+    ),
+  );
+  const wikiByIndex = new Map(wikiTargets.map((target, idx) => [target.index, wikiResults[idx]]));
+  const enriched: PeerCandidateInput[] = initial.map((candidate, index) => {
+    if (!wikiByIndex.has(index)) return candidate;
+    const wiki = wikiByIndex.get(index);
+    return {
       ...candidate,
       description: wiki?.rawExtract ?? wiki?.description ?? null,
-    });
-  }
+    };
+  });
 
   const sourceProvider = filingContext && annualFiling
     ? `${PEER_SOURCE_LABEL} plus ${targetProfile.name}'s latest annual filing`
@@ -323,15 +329,16 @@ export async function fetchComparableCompanies(
   loadCompanyData?: ComparableCompanyDataLoader,
 ) {
   const candidateSet = await findIndustryPeers(ticker, profile, marketCap, filings);
+  const minimumDisplayScore = 55;
   const reviewed = candidateSet.ranked.filter((candidate) => Boolean(candidate.reviewedReason) || Boolean(candidate.evidence?.length));
   const ordered = [...reviewed, ...candidateSet.ranked.filter((candidate) => !candidate.reviewedReason && !candidate.evidence?.length)];
+  const eligible = ordered.filter((candidate) => candidate.selectionScore >= minimumDisplayScore);
   const desiredCount = Math.min(8, Math.max(4, candidateSet.ranked.length));
   const enrichmentCount = Math.min(14, Math.max(desiredCount + 4, 8));
   const results = await Promise.allSettled(
-    ordered.slice(0, enrichmentCount).map((candidate) => buildComparableCompany(candidate, loadCompanyData)),
+    eligible.slice(0, enrichmentCount).map((candidate) => buildComparableCompany(candidate, loadCompanyData)),
   );
   const seenIssuers = new Set<string>();
-  const minimumDisplayScore = 55;
   const companies = results
     .filter((result): result is PromiseFulfilledResult<ComparableCompany> => result.status === "fulfilled")
     .map((result) => result.value)

@@ -448,3 +448,146 @@ test("nonexistent ticker overview returns 404 InvalidTickerError even if Yahoo q
     clearYahooProviderCaches();
   }
 });
+
+test("secClient.getSubmissions caches identical CIK lookups and supports bypassCache", async () => {
+  const { resetSecClientCaches, secClient } = await import("../lib/server/sec-client.ts");
+  const originalFetch = globalThis.fetch;
+  resetSecClientCaches();
+  let calls = 0;
+
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("data.sec.gov/submissions/CIK0000320193.json")) {
+      calls += 1;
+      return Response.json({ name: "Apple Inc.", call: calls });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  try {
+    const first = await secClient.getSubmissions<{ name: string; call: number }>("0000320193", "AAPL");
+    const second = await secClient.getSubmissions<{ name: string; call: number }>("0000320193", "AAPL");
+    assert.equal(calls, 1);
+    assert.equal(first.call, 1);
+    assert.equal(second.call, 1);
+
+    const fresh = await secClient.getSubmissions<{ name: string; call: number }>("0000320193", "AAPL", 10_000, true);
+    assert.equal(calls, 2);
+    assert.equal(fresh.call, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetSecClientCaches();
+  }
+});
+
+test("isNasdaqCircuitOpenError distinguishes circuit-open skips from live timeouts", async () => {
+  const { isNasdaqCircuitOpenError, nasdaqClient, resetNasdaqCircuit } = await import("../lib/server/nasdaq-client.ts");
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  resetNasdaqCircuit();
+
+  globalThis.fetch = async () => {
+    throw new DOMException("Timed out", "TimeoutError");
+  };
+
+  try {
+    let firstError: unknown = null;
+    try {
+      await nasdaqClient.getAnalystForecast("AAPL");
+    } catch (error) {
+      firstError = error;
+    }
+    assert.equal(isNasdaqCircuitOpenError(firstError), false);
+
+    let secondError: unknown = null;
+    try {
+      await nasdaqClient.getAnalystForecast("MSFT");
+    } catch (error) {
+      secondError = error;
+    }
+    assert.equal(isNasdaqCircuitOpenError(secondError), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+    resetNasdaqCircuit();
+  }
+});
+
+test("fetchPeerFinancialSource skips SEC submissions and compacts non-latest provenance", async () => {
+  const { fetchPeerFinancialSource } = await import("../lib/server/sec-provider.ts");
+  const { resetSecurityMasterCache } = await import("../lib/server/security-master.ts");
+  const { clearYahooProviderCaches } = await import("../lib/server/yahoo-provider.ts");
+  const originalFetch = globalThis.fetch;
+  const originalUa = process.env.SEC_USER_AGENT;
+  delete process.env.SEC_USER_AGENT;
+  resetSecurityMasterCache();
+  clearYahooProviderCaches();
+
+  const annual = (fy: number, val: number) => ({
+    form: "10-K",
+    fp: "FY",
+    fy,
+    start: `${fy}-01-01`,
+    end: `${fy}-12-31`,
+    filed: `${fy + 1}-02-15`,
+    val,
+    accn: `0000000001-${String(fy).slice(-2)}-000001`,
+  });
+  const instant = (fy: number, val: number) => ({
+    form: "10-K",
+    fp: "FY",
+    fy,
+    end: `${fy}-12-31`,
+    filed: `${fy + 1}-02-15`,
+    val,
+    accn: `0000000001-${String(fy).slice(-2)}-000001`,
+  });
+
+  let submissionsCalled = false;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("data.sec.gov/submissions/")) {
+      submissionsCalled = true;
+      throw new Error("Peer financial load should not fetch SEC submissions");
+    }
+    if (url.includes("efts.sec.gov/LATEST/search-index")) {
+      return Response.json({
+        hits: { hits: [{ _id: "999999", _source: { entity: "PEER CORP (PEER)", tickers: "PEER", rank: 10 } }] },
+      });
+    }
+    if (url.includes("query1.finance.yahoo.com/v1/finance/search")) {
+      return Response.json({
+        quotes: [{ symbol: "PEER", longname: "Peer Corporation", sector: "Technology", industry: "Software", exchDisp: "NASDAQ", quoteType: "EQUITY" }],
+      });
+    }
+    if (url.includes("data.sec.gov/api/xbrl/companyfacts/CIK0000999999.json")) {
+      return Response.json({
+        cik: 999999,
+        facts: {
+          "us-gaap": {
+            Revenues: { units: { USD: [annual(2023, 100), annual(2024, 120), annual(2025, 150)] } },
+            NetIncomeLoss: { units: { USD: [annual(2023, 10), annual(2024, 12), annual(2025, 15)] } },
+            CashAndCashEquivalentsAtCarryingValue: { units: { USD: [instant(2023, 5), instant(2024, 6), instant(2025, 7)] } },
+          },
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  try {
+    const peer = await fetchPeerFinancialSource("PEER");
+    assert.equal(submissionsCalled, false);
+    assert.equal(peer.periods.length, 3);
+    assert.equal(peer.quarterlyPeriods.length, 0);
+    assert.deepEqual(peer.periods[0].provenance, {});
+    assert.ok(peer.periods.at(-1)?.provenance.cash_and_investments);
+    assert.equal(peer.profile.name, "Peer Corporation");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUa !== undefined) process.env.SEC_USER_AGENT = originalUa;
+    resetSecurityMasterCache();
+    clearYahooProviderCaches();
+  }
+});

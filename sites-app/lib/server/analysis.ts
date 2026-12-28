@@ -114,6 +114,14 @@ export async function buildAnalysis(
     warnings: [],
   };
   const risks = [...financials.filingRisks];
+  const compactPeriods = financials.periods.map((period) => ({
+    ...period,
+    provenance: {},
+  }));
+  const compactQuarterlyPeriods = financials.quarterlyPeriods.map((period) => ({
+    ...period,
+    provenance: {},
+  }));
   return {
     company: { ticker, ...financials.profile },
     quote,
@@ -128,8 +136,8 @@ export async function buildAnalysis(
       bull_value: valuation.bull_value,
       upside: valuation.upside_to_fair_value,
     },
-    financials: financials.periods,
-    quarterly_financials: financials.quarterlyPeriods,
+    financials: compactPeriods,
+    quarterly_financials: compactQuarterlyPeriods,
     analyst_estimates: analystEstimates,
     latest,
     metrics,

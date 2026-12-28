@@ -141,3 +141,13 @@ test("the Worker serves a repeated price-history request from edge cache", async
     else Object.defineProperty(globalThis, "caches", { configurable: true, value: originalCaches });
   }
 });
+
+test("provisional peers_pending responses are marked non-cacheable at the edge", () => {
+  const provisional = new Response("provisional", {
+    headers: {
+      "Cache-Control": "no-store",
+      [EDGE_CACHEABLE_HEADER]: "no",
+    },
+  });
+  assert.equal(isEdgeCacheableResponse(provisional), false);
+});

@@ -123,3 +123,30 @@ test("signed-in users on the same network receive separate rate-limit identities
   assert.notEqual(first, second);
   assert.notEqual(first, "first-user");
 });
+
+test("coordinateColdBuild skips persisting provisional results when shouldPersistResult returns false", async () => {
+  let writes = 0;
+  let stored: { ticker: string; peers_pending: boolean } | null = null;
+  let leased = false;
+  const result = await coordinateColdBuild({
+    key: "analysis-build:v1:PROVISIONAL:overview",
+    inFlight: new Map(),
+    readResult: async () => stored,
+    writeResult: async (value) => {
+      writes += 1;
+      stored = value;
+    },
+    shouldPersistResult: (value) => !value.peers_pending,
+    acquireLease: async () => {
+      if (leased) return false;
+      leased = true;
+      return true;
+    },
+    releaseLease: async () => { leased = false; },
+    build: async () => ({ ticker: "PROVISIONAL", peers_pending: true }),
+  });
+
+  assert.equal(result.peers_pending, true);
+  assert.equal(writes, 0);
+  assert.equal(stored, null);
+});

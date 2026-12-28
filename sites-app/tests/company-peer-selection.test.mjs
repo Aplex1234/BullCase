@@ -459,3 +459,77 @@ test("loads annual filing context for peer selection through the filing URL", as
     else process.env.SEC_USER_AGENT = originalUa;
   }
 });
+
+test("fetchComparableCompanies skips SEC and quote enrichment for candidates below relevance floor", async () => {
+  const { fetchComparableCompanies } = await import("../lib/server/peer-data.ts");
+  const { clearYahooProviderCaches } = await import("../lib/server/yahoo-provider.ts");
+  const originalFetch = globalThis.fetch;
+  clearYahooProviderCaches();
+
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("recommendationsbysymbol/ACME")) {
+      return Response.json({
+        finance: {
+          result: [{
+            symbol: "ACME",
+            recommendedSymbols: [
+              { symbol: "GOOD", score: 0.9 },
+              { symbol: "WEAK", score: 0.1 },
+            ],
+          }],
+        },
+      });
+    }
+    if (url.includes("v1/finance/search")) {
+      const q = new URL(url).searchParams.get("q");
+      if (q === "ACME") {
+        return Response.json({ quotes: [{ symbol: "ACME", longname: "Acme Beverages Inc.", sector: "Consumer Defensive", industry: "Beverages - Non-Alcoholic", quoteType: "EQUITY" }] });
+      }
+      if (q === "GOOD") {
+        return Response.json({ quotes: [{ symbol: "GOOD", longname: "Good Drinks Corp.", sector: "Consumer Defensive", industry: "Beverages - Non-Alcoholic", quoteType: "EQUITY" }] });
+      }
+      if (q === "WEAK") {
+        return Response.json({ quotes: [{ symbol: "WEAK", longname: "Weak Mining LLC", sector: "Basic Materials", industry: "Gold", quoteType: "EQUITY" }] });
+      }
+    }
+    if (url.includes("en.wikipedia.org")) {
+      return Response.json({ query: { pages: [] } });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const loadedTickers = [];
+  const fakeLoader = async (peerTicker) => {
+    loadedTickers.push(peerTicker);
+    return {
+      financials: {
+        profile: { cik: "0000000002", name: `${peerTicker} Corp.`, sector: "Consumer Defensive", industry: "Beverages - Non-Alcoholic", exchange: "NYSE", description: null, description_source: "Unavailable", description_source_url: "" },
+        periods: [
+          { fiscal_year: 2023, period_type: "FY", period_end: "2023-12-31", filed_at: "2024-02-01", accession_number: "1", form: "10-K", currency: "USD", values: { revenue: 100, net_income: 10, diluted_shares: 10 }, provenance: {} },
+          { fiscal_year: 2024, period_type: "FY", period_end: "2024-12-31", filed_at: "2025-02-01", accession_number: "2", form: "10-K", currency: "USD", values: { revenue: 110, net_income: 12, diluted_shares: 10 }, provenance: {} },
+          { fiscal_year: 2025, period_type: "FY", period_end: "2025-12-31", filed_at: "2026-02-01", accession_number: "3", form: "10-K", currency: "USD", values: { revenue: 120, net_income: 15, diluted_shares: 10 }, provenance: {} },
+        ],
+        quarterlyPeriods: [],
+        filings: [],
+        filingRisks: [],
+      },
+      quote: { price: 30, market_cap: 300, as_of: "Dec 28, 2026", currency: "USD", provider: "Yahoo Finance", source_url: "", is_delayed: true },
+    };
+  };
+
+  try {
+    const peerSet = await fetchComparableCompanies(
+      "ACME",
+      { cik: "0000000001", name: "Acme Beverages Inc.", sector: "Consumer Defensive", industry: "Beverages - Non-Alcoholic", exchange: "NYSE", description: "Acme produces soft drinks and bottled beverages.", description_source: "Wikipedia", description_source_url: "" },
+      500_000_000,
+      [],
+      fakeLoader,
+    );
+    assert.deepEqual(loadedTickers, ["GOOD"]);
+    assert.deepEqual(peerSet.companies.map((company) => company.ticker), ["GOOD"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearYahooProviderCaches();
+  }
+});

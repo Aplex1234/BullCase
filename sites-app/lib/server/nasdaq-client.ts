@@ -3,8 +3,9 @@ import { requestProviderJson } from "./provider-http.ts";
 import { DEFAULT_USER_AGENT } from "./sec-client.ts";
 
 const NASDAQ_API_BASE = "https://api.nasdaq.com/api";
-const NASDAQ_TIMEOUT_MS = 2_500;
-const NASDAQ_CIRCUIT_BREAKER_MS = 10 * 60 * 1000;
+const NASDAQ_TIMEOUT_MS = 1_200;
+const NASDAQ_CIRCUIT_BREAKER_MS = 15 * 60 * 1000;
+const NASDAQ_CIRCUIT_OPEN_MESSAGE = "Nasdaq requests are paused after a recent timeout";
 
 const NASDAQ_HEADERS: HeadersInit = {
   "User-Agent": DEFAULT_USER_AGENT,
@@ -17,6 +18,12 @@ let nasdaqCircuitOpenUntil = 0;
 
 export function isNasdaqCircuitOpen(now = Date.now()): boolean {
   return now < nasdaqCircuitOpenUntil;
+}
+
+export function isNasdaqCircuitOpenError(error: unknown): boolean {
+  return error instanceof ProviderRequestError
+    && error.provider === "Nasdaq"
+    && error.message === NASDAQ_CIRCUIT_OPEN_MESSAGE;
 }
 
 export function resetNasdaqCircuit(): void {
@@ -34,7 +41,7 @@ async function get<T>(operation: string, path: string, ticker?: string | null, t
       operation,
       category: "provider_timeout",
       ticker,
-      message: "Nasdaq requests are paused after a recent timeout",
+      message: NASDAQ_CIRCUIT_OPEN_MESSAGE,
     });
   }
   try {

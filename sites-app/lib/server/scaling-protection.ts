@@ -141,7 +141,9 @@ export async function stampTrustedClientIdentity(request: Request) {
 export async function enforceRequestLimit(request: Request, kind: RequestLimitKind) {
   const identity = await requestIdentity(request);
   const profile = identity === "local-development" ? LOCAL_REQUEST_LIMITS[kind] : REQUEST_LIMITS[kind];
-  const result = await consumeFixedWindow(`request:${kind}`, identity, profile.limit, profile.windowMs);
+  const result = identity === "local-development"
+    ? localCounters.consume(`request:${kind}:${identity}`, profile.limit, profile.windowMs)
+    : await consumeFixedWindow(`request:${kind}`, identity, profile.limit, profile.windowMs);
   if (!result.allowed) throw new RequestRateLimitError(kind, result.retryAfterSeconds);
 }
 
@@ -222,7 +224,11 @@ async function writeBuildResult<T>(buildKey: string, value: T) {
   ).run();
 }
 
-export async function coordinateAnalysisBuild<T>(buildKey: string, build: () => Promise<T>) {
+export async function coordinateAnalysisBuild<T>(
+  buildKey: string,
+  build: () => Promise<T>,
+  options?: { shouldPersistResult?: (value: T) => boolean },
+) {
   const versionedKey = `analysis-build:v${ANALYSIS_SCHEMA_VERSION}:${FINANCIAL_CACHE_VERSION}:${buildKey}`;
   const leaseKey = `cold:${versionedKey}`;
   return coordinateColdBuild({
@@ -230,6 +236,7 @@ export async function coordinateAnalysisBuild<T>(buildKey: string, build: () => 
     build,
     readResult: () => readBuildResult<T>(versionedKey),
     writeResult: (value) => writeBuildResult(versionedKey, value),
+    shouldPersistResult: options?.shouldPersistResult,
     acquireLease: () => acquireCacheRefreshLease(leaseKey, BUILD_LEASE_MS),
     releaseLease: () => releaseCacheRefreshLease(leaseKey),
   });

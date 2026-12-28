@@ -5,6 +5,7 @@ export type ColdBuildCoordinator<T> = {
   build: () => Promise<T>;
   readResult: () => Promise<T | null>;
   writeResult: (value: T) => Promise<void>;
+  shouldPersistResult?: (value: T) => boolean;
   acquireLease: () => Promise<boolean>;
   releaseLease: () => Promise<void>;
   inFlight?: InFlightMap;
@@ -31,10 +32,12 @@ const defaultSleep = (milliseconds: number) => new Promise<void>((resolve) => se
 async function leadBuild<T>(options: ColdBuildCoordinator<T>) {
   try {
     const value = await options.build();
-    try {
-      await options.writeResult(value);
-    } catch {
-      // The leader still has a valid response. Cross-isolate followers may retry if persistence is unavailable.
+    if (!options.shouldPersistResult || options.shouldPersistResult(value)) {
+      try {
+        await options.writeResult(value);
+      } catch {
+        // The leader still has a valid response. Cross-isolate followers may retry if persistence is unavailable.
+      }
     }
     return value;
   } finally {

@@ -4,6 +4,16 @@ import { fetchSecResource } from "./scaling-protection.ts";
 const SEC_DATA_BASE = "https://data.sec.gov";
 const SEC_WWW_BASE = "https://www.sec.gov";
 const SEC_EFTS_BASE = "https://efts.sec.gov";
+const SUBMISSIONS_CACHE_TTL_MS = 2 * 60 * 1000;
+const MAX_SUBMISSIONS_CACHE_ENTRIES = 128;
+
+const submissionsCache = new Map<string, { expiresAt: number; payload: unknown }>();
+const inFlightSubmissions = new Map<string, Promise<unknown>>();
+
+export function resetSecClientCaches(): void {
+  submissionsCache.clear();
+  inFlightSubmissions.clear();
+}
 
 export const DEFAULT_USER_AGENT = "BullCase/0.2";
 
@@ -58,8 +68,17 @@ export const secClient = {
       fetcher: fetchSecResource,
     });
   },
-  getSubmissions<T>(cik: string, ticker: string, timeoutMs = 12_000) {
-    return requestProviderJson<T>({
+  getSubmissions<T>(cik: string, ticker: string, timeoutMs = 12_000, bypassCache = false): Promise<T> {
+    const cacheKey = cik.padStart(10, "0");
+    if (!bypassCache) {
+      const cached = submissionsCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return Promise.resolve(cached.payload as T);
+      }
+      const pending = inFlightSubmissions.get(cacheKey);
+      if (pending) return pending as Promise<T>;
+    }
+    const request = requestProviderJson<T>({
       provider: "SEC",
       operation: "submissions",
       ticker,
@@ -67,7 +86,20 @@ export const secClient = {
       headers: secHeaders("application/json"),
       timeoutMs,
       fetcher: fetchSecResource,
+    }).then((payload) => {
+      submissionsCache.delete(cacheKey);
+      submissionsCache.set(cacheKey, { expiresAt: Date.now() + SUBMISSIONS_CACHE_TTL_MS, payload });
+      while (submissionsCache.size > MAX_SUBMISSIONS_CACHE_ENTRIES) {
+        const oldest = submissionsCache.keys().next().value as string | undefined;
+        if (!oldest) break;
+        submissionsCache.delete(oldest);
+      }
+      return payload;
+    }).finally(() => {
+      if (inFlightSubmissions.get(cacheKey) === request) inFlightSubmissions.delete(cacheKey);
     });
+    if (!bypassCache) inFlightSubmissions.set(cacheKey, request);
+    return request;
   },
   getFilingDocument(url: string, ticker?: string | null) {
     return requestProviderText({

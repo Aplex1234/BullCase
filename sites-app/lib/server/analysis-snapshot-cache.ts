@@ -58,6 +58,20 @@ export function isAnalysisCacheCompatible(row: Pick<CacheRow, "schema_version" |
     && Object.entries(COMPONENT_SOURCE_VERSIONS).every(([component, version]) => componentVersions[component] === version);
 }
 
+export async function hasCachedAnalysis(ticker: string): Promise<boolean> {
+  const normalizedTicker = ticker.trim().toUpperCase();
+  if (readHotAnalysisCache(normalizedTicker)) return true;
+  const db = await getCacheDatabase();
+  if (!db) return false;
+  const row = await db.prepare(`
+    SELECT 1 AS present
+    FROM analysis_cache ac INNER JOIN listings l ON l.id = ac.listing_id
+    WHERE l.ticker = ? COLLATE NOCASE
+    LIMIT 1
+  `).bind(normalizedTicker).first<{ present: number }>();
+  return Boolean(row);
+}
+
 export async function readCachedAnalysis(ticker: string): Promise<CachedAnalysis | null> {
   const startedAt = Date.now();
   const normalizedTicker = ticker.trim().toUpperCase();

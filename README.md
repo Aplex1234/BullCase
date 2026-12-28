@@ -67,7 +67,7 @@ See [`docs/architecture-and-operations.md`](docs/architecture-and-operations.md)
 
 ## Accuracy and provenance
 
-SEC values are selected from annual 10-K facts, de-duplicated by fiscal year, and retain taxonomy tag, filing date, accession number and source URL. Free cash flow and diluted EPS are derived with explicit formulas.
+SEC values are selected from annual 10-K facts, de-duplicated by fiscal year, and keep their taxonomy tag, filing date, accession number and source URL in the local database. Free cash flow and diluted EPS are derived with explicit formulas.
 
 Comparable companies are selected dynamically from reviewed relationships, industry candidates, company descriptions, filing context, business-model overlap, and size relevance. Every selected peer carries its score factors and evidence metadata. The relevance floor permits fewer peers rather than padding the result with unrelated companies.
 

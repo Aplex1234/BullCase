@@ -1,5 +1,6 @@
+import { getCacheDatabase } from "./cache-database.ts";
 import { InvalidTickerError } from "./provider-errors.ts";
-import { configuredSecUserAgent, hasSecContact, secClient } from "./sec-client.ts";
+import { configuredSecUserAgent, hasSecContact, resetSecClientCaches, secClient } from "./sec-client.ts";
 
 export type SecuritySearchResult = {
   issuer_id: string;
@@ -324,6 +325,27 @@ export function resetSecurityMasterCache(): void {
   masterBlocked = null;
   eftsSearchCache.clear();
   resolvedTickerCache.clear();
+  resetSecClientCaches();
+}
+
+async function lookupPersistedSecurity(normalizedTicker: string): Promise<SecuritySearchResult | null> {
+  try {
+    const db = await getCacheDatabase();
+    if (!db) return null;
+    const row = await db.prepare(`
+      SELECT c.cik, c.name, l.ticker, l.exchange
+      FROM listings l
+      INNER JOIN companies c ON c.id = l.company_id
+      WHERE l.ticker = ? COLLATE NOCASE
+      ORDER BY l.is_primary DESC LIMIT 1
+    `).bind(normalizedTicker).first<{ cik: string; name: string; ticker: string; exchange: string | null }>();
+    if (!row || !row.cik || !row.name || isFundEntity(row.name)) return null;
+    const entry = securityIdentity(row.cik, row.name, row.ticker, row.exchange ?? "Unknown");
+    rememberResolved(entry);
+    return entry;
+  } catch {
+    return null;
+  }
 }
 
 export async function searchSecurities(query: string, limit = 8): Promise<SecuritySearchResult[]> {
@@ -352,21 +374,27 @@ export async function searchSecurities(query: string, limit = 8): Promise<Securi
     .map(({ entry }) => entry);
 }
 
-export async function resolveSecurity(ticker: string): Promise<SecuritySearchResult> {
+export async function resolveSecurityCandidate(ticker: string): Promise<{
+  entry: SecuritySearchResult;
+  verified: boolean;
+}> {
   const normalized = normalizeTicker(ticker);
   if (!normalized || !/^[A-Z0-9-]{1,12}$/.test(normalized)) {
     throw new InvalidTickerError(normalized || ticker);
   }
 
   const cached = resolvedTickerCache.get(normalized);
-  if (cached && cached.expiresAt > Date.now()) return cached.entry;
+  if (cached && cached.expiresAt > Date.now()) return { entry: cached.entry, verified: true };
+
+  const persisted = await lookupPersistedSecurity(normalized);
+  if (persisted) return { entry: persisted, verified: true };
 
   const master = await tryLoadSecurityMaster();
   if (master) {
     const match = master.find((entry) => entry.ticker === normalized);
     if (!match) throw new InvalidTickerError(normalized);
     rememberResolved(match);
-    return match;
+    return { entry: match, verified: true };
   }
 
   const candidates = await fetchEftsEntries(normalized, true);
@@ -376,20 +404,39 @@ export async function resolveSecurity(ticker: string): Promise<SecuritySearchRes
 
   const best = exactMatches[0]?.entry;
   if (!best) throw new InvalidTickerError(normalized);
+  return { entry: best, verified: false };
+}
+
+export function finalizeSecurityCandidate(
+  candidate: SecuritySearchResult,
+  submissions: SecSubmissionsIdentity,
+): SecuritySearchResult {
+  const normalized = candidate.ticker;
+  const subTickers = (submissions.tickers ?? []).map((item) => normalizeTicker(String(item)));
+  const tickerIndex = subTickers.indexOf(normalized);
+  if (subTickers.length > 0 && tickerIndex < 0) {
+    throw new InvalidTickerError(normalized);
+  }
+  const exchange = (tickerIndex >= 0 ? submissions.exchanges?.[tickerIndex] : submissions.exchanges?.[0]) ?? candidate.exchange;
+  const name = submissions.name?.trim() || candidate.name;
+  if (isFundEntity(name)) throw new InvalidTickerError(normalized);
+  const resolved = securityIdentity(candidate.cik, name, normalized, exchange || "Unknown");
+  rememberResolved(resolved);
+  return resolved;
+}
+
+export async function resolveSecurityFast(ticker: string): Promise<SecuritySearchResult> {
+  // Not remembered: opening this company directly still has to verify it.
+  return (await resolveSecurityCandidate(ticker)).entry;
+}
+
+export async function resolveSecurity(ticker: string): Promise<SecuritySearchResult> {
+  const { entry: best, verified } = await resolveSecurityCandidate(ticker);
+  if (verified) return best;
 
   try {
-    const submissions = await secClient.getSubmissions<SecSubmissionsIdentity>(best.cik, normalized, 8_000);
-    const subTickers = (submissions.tickers ?? []).map((item) => normalizeTicker(String(item)));
-    const tickerIndex = subTickers.indexOf(normalized);
-    if (subTickers.length > 0 && tickerIndex < 0) {
-      throw new InvalidTickerError(normalized);
-    }
-    const exchange = (tickerIndex >= 0 ? submissions.exchanges?.[tickerIndex] : submissions.exchanges?.[0]) ?? best.exchange;
-    const name = submissions.name?.trim() || best.name;
-    if (isFundEntity(name)) throw new InvalidTickerError(normalized);
-    const resolved = securityIdentity(best.cik, name, normalized, exchange || "Unknown");
-    rememberResolved(resolved);
-    return resolved;
+    const submissions = await secClient.getSubmissions<SecSubmissionsIdentity>(best.cik, best.ticker, 8_000);
+    return finalizeSecurityCandidate(best, submissions);
   } catch (error) {
     if (error instanceof InvalidTickerError) throw error;
     rememberResolved(best);

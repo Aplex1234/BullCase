@@ -1,19 +1,38 @@
 import type { AnalystEstimates, FinancialSource, PeerSet, Quote } from "./analysis.ts";
 import { byteLength, cacheIdentity, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
+import { HOT_ANALYSIS_TTL_MS } from "./cache-policy.ts";
 import { recordCacheEvent } from "./cache-telemetry.ts";
 
 const MEMORY_COMPONENT_MAX_ENTRIES = 160;
-const memoryComponentCache = new Map<string, { sourceVersion: string; entry: CachedComponent<unknown> }>();
+const memoryComponentCache = new Map<string, { sourceVersion: string; expiresAt: number; entry: CachedComponent<unknown> }>();
 
-function rememberComponent(ticker: string, component: ComponentName, sourceVersion: string, entry: CachedComponent<unknown>) {
+function rememberComponent(ticker: string, component: ComponentName, sourceVersion: string, entry: CachedComponent<unknown>, now = Date.now()) {
   const key = `${ticker.trim().toUpperCase()}:${component}`;
   memoryComponentCache.delete(key);
-  memoryComponentCache.set(key, { sourceVersion, entry });
+  memoryComponentCache.set(key, { sourceVersion, expiresAt: now + HOT_ANALYSIS_TTL_MS, entry });
   while (memoryComponentCache.size > MEMORY_COMPONENT_MAX_ENTRIES) {
     const oldest = memoryComponentCache.keys().next().value as string | undefined;
     if (!oldest) break;
     memoryComponentCache.delete(oldest);
   }
+}
+
+function readHotMemoryComponent<T>(ticker: string, component: ComponentName, sourceVersion: string, now = Date.now()): CachedComponent<T> | null {
+  const key = `${ticker.trim().toUpperCase()}:${component}`;
+  const memory = memoryComponentCache.get(key);
+  if (!memory || memory.sourceVersion !== sourceVersion) return null;
+  if (memory.expiresAt <= now) return null;
+  memoryComponentCache.delete(key);
+  memoryComponentCache.set(key, memory);
+  return {
+    ...(memory.entry as CachedComponent<T>),
+    isFresh: Date.parse(memory.entry.freshUntil) > now,
+  };
+}
+
+export function hasFreshMemoryComponent(ticker: string, component: ComponentName, sourceVersion: string, now = Date.now()): boolean {
+  const cached = readHotMemoryComponent(ticker, component, sourceVersion, now);
+  return Boolean(cached?.isFresh);
 }
 
 export type ComponentName = "quote" | "analyst_estimates" | "comps" | "risks" | "news";
@@ -53,6 +72,8 @@ export function parseCachedComponentRow<T>(row: ComponentCacheRow, now = Date.no
 export async function readComponentCache<T>(ticker: string, component: ComponentName, sourceVersion: string): Promise<CachedComponent<T> | null> {
   const startedAt = Date.now();
   const normalizedTicker = ticker.trim().toUpperCase();
+  const hot = readHotMemoryComponent<T>(normalizedTicker, component, sourceVersion, startedAt);
+  if (hot) return hot;
   const db = await getCacheDatabase();
   if (!db) {
     const memory = memoryComponentCache.get(`${normalizedTicker}:${component}`);
@@ -75,6 +96,7 @@ export async function readComponentCache<T>(ticker: string, component: Component
   }
   try {
     const cached = parseCachedComponentRow<T>(row);
+    rememberComponent(normalizedTicker, component, sourceVersion, cached);
     await recordCacheEvent(db, { listingId: row.listing_id, ticker: normalizedTicker, component, outcome: cached.isFresh ? "hit" : "stale", durationMs: Date.now() - startedAt, jsonBytes: row.json_bytes, provider: row.provider });
     return cached;
   } catch (error) {
@@ -109,7 +131,7 @@ export async function writeComponentCache<T>(
       freshUntil,
       lastSuccessfulRefresh: timestamp,
       isFresh: true,
-    });
+    }, now.getTime());
     return { ...identity, fetchedAt: timestamp, freshUntil, jsonBytes };
   }
   const identity = await ensureIdentity(db, ticker, profile, timestamp);
@@ -124,6 +146,15 @@ export async function writeComponentCache<T>(
       last_successful_refresh=excluded.last_successful_refresh,
       last_refresh_error=NULL, json_bytes=excluded.json_bytes, updated_at=excluded.updated_at
   `).bind(identity.listingId, component, payloadJson, provider, sourceVersion, timestamp, freshUntil, timestamp, jsonBytes, timestamp).run();
+  rememberComponent(identity.ticker, component, sourceVersion, {
+    data,
+    listingId: identity.listingId,
+    provider,
+    fetchedAt: timestamp,
+    freshUntil,
+    lastSuccessfulRefresh: timestamp,
+    isFresh: true,
+  }, now.getTime());
   await recordCacheEvent(db, { listingId: identity.listingId, ticker: identity.ticker, component, outcome: "refresh_success", durationMs: Date.now() - refreshStartedAt, jsonBytes, provider });
   return { ...identity, fetchedAt: timestamp, freshUntil, jsonBytes };
 }

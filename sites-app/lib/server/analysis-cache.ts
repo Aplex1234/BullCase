@@ -1,5 +1,6 @@
 // Compatibility facade for cache consumers. Each concern lives in a focused module.
 export {
+  hasCachedAnalysis,
   isAnalysisCacheCompatible,
   parseCachedAnalysisRow,
   readCachedAnalysis,
@@ -20,6 +21,7 @@ export {
   writePeerSelectionAudit,
 } from "./cache-telemetry.ts";
 export {
+  hasFreshMemoryComponent,
   readComponentCache,
   writeComponentCache,
   type CachedComponent,
@@ -30,6 +32,7 @@ export {
 } from "./component-cache.ts";
 export {
   extendFinancialFreshness,
+  hasFreshMemoryFinancialSource,
   hasSameFinancialFingerprint,
   readFinancialSourceCache,
   writeFinancialSourceCache,

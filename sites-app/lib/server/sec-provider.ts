@@ -1,4 +1,10 @@
-import { normalizeTicker, resolveSecurity } from "./security-master.ts";
+import {
+  finalizeSecurityCandidate,
+  normalizeTicker,
+  resolveSecurity,
+  resolveSecurityCandidate,
+  resolveSecurityFast,
+} from "./security-master.ts";
 import { extractRiskFactorThemes } from "./risk-factors.ts";
 import { extractPeerBusinessContext } from "./peer-selection.ts";
 import {
@@ -99,7 +105,7 @@ export async function fetchCompanyRisks(financials: FinancialSource): Promise<Co
 export async function fetchFinancialFingerprint(rawTicker: string): Promise<FinancialFingerprint> {
   const ticker = normalizeTicker(rawTicker);
   const identity = await resolveSecurity(ticker);
-  const submissions = await secClient.getSubmissions<{ filings?: { recent?: Record<string, string[]> } }>(identity.cik, ticker, 10_000);
+  const submissions = await secClient.getSubmissions<{ filings?: { recent?: Record<string, string[]> } }>(identity.cik, ticker, 10_000, true);
   const recent = submissions.filings?.recent ?? {};
   const index = (recent.form ?? []).findIndex((form) => ["10-K", "10-Q", "20-F", "40-F"].includes(form));
   if (index < 0) return { accessionNumber: "none", filingDate: null, form: null };
@@ -110,24 +116,91 @@ export async function fetchFinancialFingerprint(rawTicker: string): Promise<Fina
   };
 }
 
+export async function fetchPeerFinancialSource(ticker: string): Promise<FinancialSource> {
+  const yahooProfilePromise = fetchYahooProfile(ticker).catch(() => null);
+  const identity = await resolveSecurityFast(ticker);
+  const cik = identity.cik;
+  const [facts, yahooProfile] = await Promise.all([
+    secClient.getCompanyFacts<SecCompanyFacts>(cik, ticker),
+    yahooProfilePromise,
+  ]);
+  const periods = normalizeCompanyFacts(facts);
+  if (periods.length < 3) throw new FinancialDataUnavailableError(ticker);
+  const compactPeriods = periods.map((period, index) => {
+    const provenance: Record<string, Record<string, string>> = index === periods.length - 1 && period.provenance.cash_and_investments
+      ? { cash_and_investments: period.provenance.cash_and_investments }
+      : {};
+    return { ...period, provenance };
+  });
+  const companyName = (yahooProfile?.name ?? identity.name).trim();
+  const exchange = yahooProfile?.exchange ?? (identity.exchange !== "Unknown" ? identity.exchange : null);
+  return {
+    profile: {
+      cik,
+      name: companyName,
+      sector: yahooProfile?.sector ?? null,
+      industry: yahooProfile?.industry ?? null,
+      exchange,
+      description: null,
+      description_source: "Unavailable",
+      description_source_url: `https://www.sec.gov/edgar/browse/?CIK=${cik}&owner=exclude`,
+    },
+    periods: compactPeriods,
+    quarterlyPeriods: [],
+    filings: [],
+    filingRisks: [],
+  };
+}
+
 export async function fetchFinancialSource(
   ticker: string,
   includeRisks = true,
   includeDescription = true,
 ): Promise<FinancialSource> {
-  const identity = await resolveSecurity(ticker);
-  const cik = identity.cik;
-  const [facts, submissions, yahooProfile] = await Promise.all([
-    secClient.getCompanyFacts<SecCompanyFacts>(cik, ticker),
-    secClient.getSubmissions<{
-      name?: string;
-      sicDescription?: string;
-      exchanges?: string[];
-      tickers?: string[];
-      filings?: { recent?: Record<string, string[]> };
-    }>(cik, ticker),
-    fetchYahooProfile(ticker).catch(() => null),
+  // Start Yahoo profile lookup immediately in parallel with SEC ticker resolution.
+  const yahooProfilePromise = fetchYahooProfile(ticker).catch(() => null);
+  const { entry: candidate, verified } = await resolveSecurityCandidate(ticker);
+  const cik = candidate.cik;
+
+  type SecSubmissionsPayload = {
+    name?: string;
+    sicDescription?: string;
+    exchanges?: string[];
+    tickers?: string[];
+    filings?: { recent?: Record<string, string[]> };
+  };
+
+  // Fetch company facts and submissions concurrently, overlapping Wikipedia with company facts.
+  const factsPromise = secClient.getCompanyFacts<SecCompanyFacts>(cik, ticker);
+  const submissionsPromise = secClient.getSubmissions<SecSubmissionsPayload>(cik, ticker);
+
+  const identityAndMetaPromise = Promise.all([submissionsPromise, yahooProfilePromise]).then(
+    ([submissions, yahooProfile]) => {
+      const identity = verified ? candidate : finalizeSecurityCandidate(candidate, submissions);
+      const companyName = (yahooProfile?.name ?? submissions.name ?? identity.name).trim();
+      const wikiPromise = includeDescription
+        ? fetchWikipediaCompanyDescription(
+          companyName,
+          [submissions.name ?? "", identity.name],
+          ticker,
+        ).catch(() => null)
+        : Promise.resolve(null);
+      return { identity, submissions, yahooProfile, companyName, wikiPromise };
+    },
+  );
+
+  // Await identity validation first so invalid tickers/funds fail cleanly before normalizing facts.
+  const [meta, factsResult] = await Promise.all([
+    identityAndMetaPromise,
+    factsPromise.then(
+      (value) => ({ ok: true as const, value }),
+      (error) => ({ ok: false as const, error }),
+    ),
   ]);
+  if (!factsResult.ok) throw factsResult.error;
+  const facts = factsResult.value;
+  const { identity, submissions, yahooProfile, companyName, wikiPromise } = meta;
+
   const periods = normalizeCompanyFacts(facts);
   const quarterlyPeriods = normalizeQuarterlyCompanyFacts(facts);
   if (periods.length < 3) throw new FinancialDataUnavailableError(ticker);
@@ -144,18 +217,11 @@ export async function fetchFinancialSource(
   const filings = relevantFilings.slice(0, 20);
   const latestAnnualFiling = relevantFilings.find((filing: Filing) => ["10-K", "20-F", "40-F"].includes(filing.form));
 
-  const companyName = (yahooProfile?.name ?? submissions.name ?? identity.name).trim();
   const [filingRisks, wikiDescription] = await Promise.all([
     includeRisks && latestAnnualFiling && hasSecContact()
       ? fetchFilingRisks(latestAnnualFiling).catch(() => [] as CompanyRisk[])
       : Promise.resolve([] as CompanyRisk[]),
-    includeDescription
-      ? fetchWikipediaCompanyDescription(
-        companyName,
-        [submissions.name ?? "", identity.name],
-        ticker,
-      ).catch(() => null)
-      : Promise.resolve(null),
+    wikiPromise,
   ]);
 
   const description = wikiDescription?.description ?? null;
