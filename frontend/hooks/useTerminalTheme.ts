@@ -6,11 +6,14 @@ export type TerminalTheme = "light" | "dark";
 
 const THEME_KEY = "bullcase-theme-premium";
 
+/** Runs before first paint (see the root layout) so a saved dark theme never flashes white. */
+export const THEME_BOOT_SCRIPT = `try{document.documentElement.dataset.theme=localStorage.getItem("${THEME_KEY}")==="dark"?"dark":"light"}catch(e){}`;
+
 export function readSavedTheme(getStorage: () => Pick<Storage, "getItem"> = () => window.localStorage): TerminalTheme {
   try {
-    return getStorage().getItem(THEME_KEY) === "light" ? "light" : "dark";
+    return getStorage().getItem(THEME_KEY) === "dark" ? "dark" : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 
@@ -23,7 +26,7 @@ export function persistTheme(theme: TerminalTheme, getStorage: () => Pick<Storag
 }
 
 export function useTerminalTheme() {
-  const [theme, setTheme] = useState<TerminalTheme>("dark");
+  const [theme, setTheme] = useState<TerminalTheme>("light");
 
   useEffect(() => {
     setTheme(readSavedTheme());
@@ -33,6 +36,7 @@ export function useTerminalTheme() {
     setTheme((current) => {
       const next = current === "dark" ? "light" : "dark";
       persistTheme(next);
+      document.documentElement.dataset.theme = next;
       return next;
     });
   }, []);

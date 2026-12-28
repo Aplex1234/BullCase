@@ -1,1 +1,1 @@
-export { compactMoney, compactShares, formatFreshnessTime, money, multiple, percent, titleCase } from "../../frontend/lib/format";
+export { axisMoney, changeTone, compactMoney, compactShares, formatFreshnessTime, money, multiple, percent, signedPercent, titleCase } from "../../frontend/lib/format";

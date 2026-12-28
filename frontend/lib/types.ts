@@ -152,6 +152,9 @@ export type Analysis = {
     provider: string;
     source_url: string | null;
     is_delayed: boolean;
+    previous_close?: number | null;
+    change?: number | null;
+    change_percent?: number | null;
   };
   headline: {
     score: number;
@@ -295,4 +298,28 @@ export type DcfAssumptions = {
   fcf_margin: number | null;
   wacc: number;
   terminal_growth: number;
+};
+
+export type MarketIndex = {
+  symbol: string;
+  name: string;
+  price: number;
+  change: number;
+  change_percent: number;
+  points: number[];
+};
+
+export type MarketMover = {
+  ticker: string;
+  name: string;
+  price: number;
+  change_percent: number;
+  market_cap: number | null;
+};
+
+export type MarketOverview = {
+  indices: MarketIndex[];
+  movers: Record<"actives" | "gainers" | "losers", MarketMover[]>;
+  as_of: string;
+  provider: string;
 };

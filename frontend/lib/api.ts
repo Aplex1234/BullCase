@@ -1,4 +1,4 @@
-import type { Analysis, AnalysisSection, DcfAssumptions, SecuritySearchResult, StockPriceHistory } from "./types";
+import type { Analysis, AnalysisSection, DcfAssumptions, MarketOverview, SecuritySearchResult, StockPriceHistory } from "./types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 const overviewRequests = new Map<string, Promise<Analysis>>();
@@ -127,5 +127,13 @@ export async function fetchStockPriceHistory(ticker: string, range: "1d" | "1y" 
     const payload = await parsePayload(response);
     if (!Array.isArray(payload?.data?.points)) throw new Error("Price history returned an invalid response. Please retry.");
     return payload.data as StockPriceHistory;
+  }, signal);
+}
+
+export async function fetchMarketOverview(signal?: AbortSignal): Promise<MarketOverview> {
+  return boundedRequest(`${API_URL}/market`, {}, async (response) => {
+    const payload = await parsePayload(response);
+    if (!Array.isArray(payload?.data?.indices)) throw new Error("Market data returned an invalid response. Please retry.");
+    return payload.data as MarketOverview;
   }, signal);
 }

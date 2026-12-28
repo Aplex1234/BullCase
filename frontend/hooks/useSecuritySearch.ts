@@ -16,7 +16,7 @@ export function useSecuritySearch(
   currentTicker: string,
   onSelectTicker: (ticker: string) => void,
 ) {
-  const [input, setInput] = useState(currentTicker);
+  const [input, setInput] = useState("");
   const [results, setResults] = useState<SecuritySearchResult[]>([]);
   const [recent, setRecent] = useState<SecuritySearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -42,7 +42,7 @@ export function useSecuritySearch(
 
   useEffect(() => {
     const query = input.trim();
-    if (!open || !query || query.toUpperCase() === currentTicker) {
+    if (!open || !query) {
       setResults([]);
       setSearching(false);
       setSearchError(null);
@@ -75,7 +75,7 @@ export function useSecuritySearch(
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [currentTicker, input, open]);
+  }, [input, open]);
 
   const { uniqueRecent, options } = useMemo(
     () => mergeSecurityOptions(results, recent),
@@ -93,7 +93,7 @@ export function useSecuritySearch(
     submissionController.current?.abort();
     submissionController.current = null;
     setSubmitting(false);
-    setInput(normalized);
+    setInput("");
     onSelectTicker(normalized);
     close();
     return true;
@@ -158,12 +158,6 @@ export function useSecuritySearch(
     setHighlightedIndex(-1);
   }, []);
 
-  const prefetchOption = useCallback((index: number) => {
-    setHighlightedIndex(index);
-    const option = options[index];
-    if (option) prefetchAnalysis(option.ticker);
-  }, [options]);
-
   return {
     input,
     results,
@@ -182,7 +176,6 @@ export function useSecuritySearch(
     close,
     setOpen,
     setHighlightedIndex,
-    prefetchOption,
   };
 }
 

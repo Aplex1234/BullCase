@@ -1,8 +1,15 @@
 const currencyFormatters = new Map<number, Intl.NumberFormat>();
+const wholeCompactCurrencyFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 const compactCurrencyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
   notation: "compact",
+  minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
 const compactNumberFormatter = new Intl.NumberFormat("en-US", {
@@ -46,7 +53,14 @@ export function money(value: number | null | undefined, digits = 2): string {
 
 export function compactMoney(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
-  return compactCurrencyFormatter.format(value);
+  // Keep one decimal on scaled values so $112.0B lines up with $416.2B.
+  return (Math.abs(value) >= 1000 ? compactCurrencyFormatter : wholeCompactCurrencyFormatter).format(value);
+}
+
+/** Compact dollars for chart axes, where round ticks read better without ".0". */
+export function axisMoney(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "N/A";
+  return wholeCompactCurrencyFormatter.format(value);
 }
 
 export function compactShares(value: number | null | undefined): string {
@@ -66,4 +80,17 @@ export function multiple(value: number | null | undefined): string {
 
 export function titleCase(value: string): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+/** Signed percentage for changes, e.g. +1.2% or −0.4%. */
+export function signedPercent(value: number | null | undefined, digits = 2): string {
+  if (value == null || !Number.isFinite(value)) return "N/A";
+  const text = `${Math.abs(value * 100).toFixed(digits)}%`;
+  if (Number((value * 100).toFixed(digits)) === 0) return text;
+  return `${value > 0 ? "+" : "\u2212"}${text}`;
+}
+
+export function changeTone(value: number | null | undefined): "up" | "down" | "flat" {
+  if (value == null || !Number.isFinite(value) || value === 0) return "flat";
+  return value > 0 ? "up" : "down";
 }
