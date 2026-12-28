@@ -2,11 +2,10 @@ import Link from "next/link";
 
 export default function NotFound() {
   return (
-    <main className="not-found-page">
-      <p className="eyebrow">404 / PAGE NOT FOUND</p>
-      <h1>This page is not part of the terminal.</h1>
-      <p>The link may be outdated. Return to the company overview and continue your research.</p>
-      <Link className="not-found-link" href="/">Return to BullCase</Link>
+    <main className="wrap not-found">
+      <h1>There&rsquo;s nothing at this address</h1>
+      <p>The link may be old, or the ticker may be mistyped. Search for the company instead.</p>
+      <Link className="button" href="/">Search companies</Link>
     </main>
   );
 }

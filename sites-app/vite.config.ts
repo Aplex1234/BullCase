@@ -52,6 +52,11 @@ export default defineConfig(async () => {
     server: isCodexSeatbeltSandbox
       ? { watch: { useFsEvents: false, usePolling: true } }
       : undefined,
+    // The interface lives in ../frontend. Scanning it up front stops Vite from
+    // discovering dependencies mid-load, which breaks the first page view.
+    optimizeDeps: {
+      entries: ["app/**/*.{ts,tsx}", "../frontend/components/**/*.{ts,tsx}", "../frontend/hooks/**/*.ts"],
+    },
     plugins: [
       vinext(),
       sites(),

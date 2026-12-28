@@ -13,7 +13,7 @@ import {
   YAxis,
 } from "recharts";
 
-import { compactMoney, percent } from "@/lib/format";
+import { compactMoney, percent, signedPercent } from "@/lib/format";
 import {
   availableFinancialSeries,
   buildFinancialExplorerData,
@@ -24,13 +24,14 @@ import {
   financialPeriodLabel,
   formatScaledMoney,
   getFinancialScale,
-  latestFinancialValue,
   type FinancialGrowthMode,
   type FinancialGroupKey,
   type FinancialMetricKey,
   type FinancialScaleUnit,
 } from "@/lib/financials";
 import type { FinancialPeriod } from "@/lib/types";
+import { CHART_TOOLTIP } from "../lib/chart-theme";
+import { Segmented, TableScroll } from "./PagePrimitives";
 
 function formatChartValue(value: number | string, unit: "money" | "percent", scaleUnit: FinancialScaleUnit = "B") {
   const numeric = Number(value);
@@ -51,14 +52,14 @@ function formatGrowthChartValue(value: number | string, unit: "money" | "percent
 
 function changeBadge(current: number | null, previous: number | null, unit: "money" | "percent", label: "YoY" | "QoQ") {
   const value = financialGrowthValue(current, previous, unit);
-  if (value == null) return { label, value: "N/M", tone: "unavailable" } as const;
+  if (value == null) return { label, value: "N/M", tone: "flat" } as const;
   const formatted = unit === "percent"
-    ? `${value > 0 ? "+" : ""}${value.toFixed(1)} pts`
-    : `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
+    ? signedPercent(value / 100, 1).replace("%", " pts")
+    : signedPercent(value / 100, 1);
   return {
     label,
     value: formatted,
-    tone: value > 0 ? "positive" : value < 0 ? "negative" : "neutral",
+    tone: value > 0 ? "up" : value < 0 ? "down" : "flat",
   } as const;
 }
 
@@ -102,32 +103,19 @@ export function FinancialExplorer({
 
   return (
     <div className="financial-explorer">
-      <div className="financial-tabs" role="tablist" aria-label="Financial statement views">
-        {FINANCIAL_GROUPS.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={item.key === groupKey}
-            className={item.key === groupKey ? "active" : ""}
-            onClick={() => setGroupKey(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="explorer-header">
-        <div>
-          <h3>{group.label}</h3>
-        </div>
-        <div className="frequency-control">
-          <div role="tablist" aria-label="Financial reporting frequency">
-            <button type="button" role="tab" aria-selected={frequency === "annual"} className={frequency === "annual" ? "active" : ""} onClick={() => setFrequency("annual")}>Annual</button>
-            <button type="button" role="tab" aria-selected={frequency === "quarterly"} className={frequency === "quarterly" ? "active" : ""} disabled={!quarterlyPeriods.length} onClick={() => setFrequency("quarterly")}>Quarterly</button>
-          </div>
-          <span>{periods.length} {frequency} periods</span>
-        </div>
+      <div className="control-row">
+        <Segmented label="Statement" value={groupKey} onChange={setGroupKey} options={FINANCIAL_GROUPS.map((item) => ({ key: item.key, label: item.label }))} />
+        <Segmented label="Reporting frequency" value={frequency} onChange={setFrequency} options={[
+          { key: "annual", label: "Annual" },
+          { key: "quarterly", label: "Quarterly", disabled: !quarterlyPeriods.length },
+        ]} />
+        {frequency === "quarterly" && (
+          <Segmented label="Chart view" value={chartMode} onChange={setChartMode} options={[
+            { key: "values", label: "Values" },
+            { key: "yoy", label: "Change on year" },
+            { key: "qoq", label: "Change on quarter" },
+          ]} />
+        )}
       </div>
 
       {availableSeries.length ? (
@@ -143,73 +131,38 @@ export function FinancialExplorer({
                   className={active ? "active" : ""}
                   onClick={() => toggleSeries(series.key)}
                 >
-                  <span style={{ backgroundColor: series.color }} aria-hidden="true" />
+                  <i style={{ background: !chartIsGrowth && series.chart === "bar" ? "var(--bar)" : series.color }} aria-hidden="true" />
                   {series.label}
                 </button>
               );
             })}
           </div>
 
-          {frequency === "quarterly" && (
-            <div className="financial-chart-toolbar">
-              <div>
-                <strong>Chart view</strong>
-                <span>{chartIsGrowth ? (group.unit === "percent" ? "Change in percentage points" : "Percentage change") : group.unit === "money" ? `Reported values (${scale.label})` : "Reported financial values"}</span>
-              </div>
-              <div className="chart-mode-control" role="tablist" aria-label="Financial chart view">
-                {([
-                  ["values", "Values"],
-                  ["yoy", "YoY growth"],
-                  ["qoq", "QoQ growth"],
-                ] as const).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="tab"
-                    aria-selected={chartMode === mode}
-                    className={chartMode === mode ? "active" : ""}
-                    onClick={() => setChartMode(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
           <div
             className="explorer-chart"
             role="img"
             aria-label={`${group.label} ${chartModeLabel} from ${periods[0] ? financialPeriodLabel(periods[0]) : "the first available period"} through ${periods.at(-1) ? financialPeriodLabel(periods.at(-1)!) : "the latest period"}`}
           >
-            <ResponsiveContainer width="100%" height={410}>
-              <ComposedChart data={data} margin={{ top: 24, right: 22, bottom: 12, left: 8 }}>
-                <CartesianGrid stroke="var(--bullcase-grid)" vertical={false} />
+            <ResponsiveContainer width="100%" height={360}>
+              <ComposedChart data={data} margin={{ top: 16, right: 8, bottom: 4, left: 0 }}>
+                <CartesianGrid stroke="var(--grid)" vertical={false} />
                 <XAxis
                   dataKey="label"
                   tickLine={false}
-                  axisLine={{ stroke: "var(--bullcase-line-strong)" }}
-                  tick={{ fill: "var(--bullcase-muted)", fontSize: 12 }}
+                  axisLine={{ stroke: "var(--line-strong)" }}
                   tickMargin={10}
                 />
                 <YAxis
-                  tickFormatter={(value) => chartIsGrowth ? formatGrowthChartValue(value, group.unit) : formatChartValue(value, group.unit, scale.unit)}
+                  tickFormatter={(value) => chartIsGrowth ? formatGrowthChartValue(value, group.unit) : formatChartValue(value, group.unit, scale.unit).replace(".0", "")}
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: "var(--bullcase-muted)", fontSize: 12 }}
                   tickMargin={8}
                   width={76}
                 />
-                <ReferenceLine y={0} stroke="var(--bullcase-line-strong)" />
+                <ReferenceLine y={0} stroke="var(--line-strong)" />
                 <Tooltip
-                  cursor={{ fill: "var(--bullcase-hover)" }}
-                  contentStyle={{
-                    background: "var(--bullcase-panel)",
-                    border: "1px solid var(--bullcase-line-strong)",
-                    borderRadius: 10,
-                    boxShadow: "var(--bullcase-shadow)",
-                    color: "var(--bullcase-ink)",
-                  }}
+                  cursor={{ fill: "var(--hover)" }}
+                  contentStyle={CHART_TOOLTIP}
                   formatter={(value) => chartIsGrowth ? formatGrowthChartValue(value as number | string, group.unit) : formatChartValue(value as number | string, group.unit, scale.unit)}
                 />
                 {visibleSeries.map((series) =>
@@ -218,11 +171,9 @@ export function FinancialExplorer({
                       key={series.key}
                       dataKey={series.key}
                       name={series.label}
-                      fill={series.color}
-                      fillOpacity={0.2}
-                      stroke={series.color}
-                      strokeWidth={1}
-                      radius={[5, 5, 0, 0]}
+                      fill="var(--bar)"
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={44}
                       isAnimationActive={false}
                     />
                   ) : (
@@ -232,8 +183,8 @@ export function FinancialExplorer({
                       dataKey={series.key}
                       name={chartIsGrowth ? `${series.label} ${chartMode === "yoy" ? "YoY" : "QoQ"}` : series.label}
                       stroke={series.color}
-                      strokeWidth={2.25}
-                      dot={{ r: 3, fill: "var(--bullcase-panel)", strokeWidth: 2 }}
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "var(--surface)", strokeWidth: 2 }}
                       activeDot={{ r: 5 }}
                       connectNulls={false}
                       isAnimationActive={false}
@@ -244,35 +195,8 @@ export function FinancialExplorer({
             </ResponsiveContainer>
           </div>
 
-          <div className="latest-series-grid">
-            {availableSeries.map((series) => {
-              const latest = latestFinancialValue(periods, series.key);
-              const reportedValues = periods
-                .map((period) => ({ period, value: financialMetricValue(period, series.key) }))
-                .filter((entry): entry is { period: FinancialPeriod; value: number } => entry.value != null);
-              const prior = reportedValues.at(-2);
-              const latestChange = latest && prior
-                ? changeBadge(latest.value, prior.value, group.unit, frequency === "annual" ? "YoY" : "QoQ")
-                : null;
-              return (
-                <div key={series.key}>
-                  <span>{series.label}</span>
-                  <strong>{formatRawValue(latest?.value ?? null, group.unit)}</strong>
-                  <small>{latest ? latest.label : "Not reported"}</small>
-                  {latestChange && (
-                    <span className={`latest-series-change ${latestChange.tone}`}>
-                      <b>{latestChange.label}</b>
-                      <strong>{latestChange.value}</strong>
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <span className="horizontal-scroll-hint">Swipe sideways to see all financial columns</span>
-          <div className="financial-table-wrap">
-            <table className="research-table financial-explorer-table">
+          <TableScroll label={`${group.label} table`}>
+            <table className="data-table">
               <thead>
                 <tr>
                   <th>{frequency === "quarterly" ? "Fiscal quarter" : "Fiscal year"}</th>
@@ -293,12 +217,9 @@ export function FinancialExplorer({
                         <td key={series.key}>
                           <span>{formatRawValue(value, group.unit)}</span>
                           {(yoy || qoq) && (
-                            <span className="financial-cell-growth">
+                            <span className="cell-changes">
                               {[yoy, qoq].filter((change) => change != null).map((change) => change && (
-                                <span key={change.label} className={`financial-growth-badge ${change.tone}`}>
-                                  <span>{change.label}</span>
-                                  <strong>{change.value}</strong>
-                                </span>
+                                <small key={change.label} className={`change ${change.tone}`}>{change.value} {change.label}</small>
                               ))}
                             </span>
                           )}
@@ -309,12 +230,12 @@ export function FinancialExplorer({
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </>
       ) : (
-        <div className="financial-empty">
-          <h4>No standardized {group.shortLabel.toLowerCase()} facts found</h4>
-          <p>This company did not publish these values under comparable SEC XBRL tags.</p>
+        <div className="empty-state">
+          <h3>No {group.shortLabel.toLowerCase()} figures</h3>
+          <p>This company didn&rsquo;t report these in a standard format.</p>
         </div>
       )}
     </div>

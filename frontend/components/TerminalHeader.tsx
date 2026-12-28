@@ -1,78 +1,66 @@
 "use client";
 
-import { ProfilePanel } from "./ProfilePanel";
+import Moon from "@carbon/icons-react/es/Moon.js";
+import Sun from "@carbon/icons-react/es/Sun.js";
+import Link from "next/link";
 import { useRef, type MouseEvent } from "react";
 
 import type { SecuritySearchController } from "@/hooks/useSecuritySearch";
 import type { TerminalTheme } from "@/hooks/useTerminalTheme";
-import type { AccountIdentity } from "../lib/account";
+import type { WatchlistController } from "../hooks/useWatchlist";
 import { CompanySearch } from "./CompanySearch";
-import { FavoriteButton } from "./FavoriteButton";
 import type { EasterEggMode } from "./TerminalEasterEgg";
+import { WatchlistMenu } from "./WatchlistMenu";
 
 export function TerminalHeader({
   theme,
-  ticker,
   search,
+  watchlist,
   onHome,
   onToggleTheme,
-  account,
-  signInPath,
-  signOutPath,
   onSelectCompany,
   onEasterEgg,
 }: {
   theme: TerminalTheme;
-  ticker: string;
-  search: SecuritySearchController;
+  search: SecuritySearchController | null;
+  watchlist: WatchlistController;
   onHome: () => void;
   onToggleTheme: () => void;
-  account: AccountIdentity | null;
-  signInPath: string;
-  signOutPath: string;
   onSelectCompany: (ticker: string) => void;
   onEasterEgg: (mode: EasterEggMode) => void;
 }) {
-  const logoClicks = useRef(0);
-  const firstLogoClick = useRef(0);
-  const lastLogoClick = useRef(0);
+  const logoClicks = useRef<number[]>([]);
 
-  function resetLogoClicks() {
-    logoClicks.current = 0;
-    firstLogoClick.current = 0;
-    lastLogoClick.current = 0;
-  }
-
-  function handleLogoClick(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail === 0) {
-      resetLogoClicks();
-      onHome();
-      return;
-    }
-    const now = performance.now();
-    if (logoClicks.current === 0 || now - lastLogoClick.current > 325 || now - firstLogoClick.current > 1100) {
-      logoClicks.current = 0;
-      firstLogoClick.current = now;
-    }
-    lastLogoClick.current = now;
-    logoClicks.current += 1;
+  function handleLogoClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
     onHome();
-    if (logoClicks.current >= 5) {
-      resetLogoClicks();
+    // Five quick clicks on the logo open the market party.
+    const now = performance.now();
+    logoClicks.current = event.detail === 0 ? [] : [...logoClicks.current.filter((time) => now - time < 1100), now];
+    if (logoClicks.current.length >= 5) {
+      logoClicks.current = [];
       onEasterEgg("market");
-      return;
     }
   }
 
   return (
     <header className="topbar">
-      <button type="button" className="brand-lockup" aria-label="Go to BullCase overview" onClick={handleLogoClick}>
-        <span className="brand-name"><strong>Bull</strong>Case</span>
-      </button>
-      <CompanySearch search={search} />
-      <div className="topbar-status">
-        <FavoriteButton ticker={ticker} account={account} />
-        <ProfilePanel theme={theme} onToggleTheme={onToggleTheme} account={account} signInPath={signInPath} signOutPath={signOutPath} onSelectCompany={onSelectCompany} />
+      <div className="wrap topbar-inner">
+        <Link href="/" className="wordmark" aria-label="BullCase home" onClick={handleLogoClick}>Bull<span>Case</span></Link>
+        {search ? <CompanySearch search={search} variant="bar" /> : <span className="topbar-gap" />}
+        <div className="topbar-actions">
+          <WatchlistMenu watchlist={watchlist} onSelectCompany={onSelectCompany} />
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={onToggleTheme}
+          >
+            {theme === "dark" ? <Sun size={20} aria-hidden="true" /> : <Moon size={20} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
     </header>
   );

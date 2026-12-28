@@ -1,136 +1,74 @@
 "use client";
 
 import Renew from "@carbon/icons-react/es/Renew.js";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 
 import type { RefreshStatus } from "@/hooks/useCompanyAnalysis";
-import { compactMoney, formatFreshnessTime, money, multiple } from "@/lib/format";
+import { changeTone, formatFreshnessTime, money, signedPercent } from "@/lib/format";
 import type { Analysis } from "@/lib/types";
-import { Tag } from "./BullCasePrimitives";
+import type { WatchlistController } from "../hooks/useWatchlist";
 import { CompanyLogo } from "./CompanyLogo";
-
-function freshnessDisplay(
-  item: NonNullable<Analysis["freshness"]>["financials"],
-  dateOnly = false,
-) {
-  if (item.status === "unavailable") return "Unavailable";
-  return item.as_of ? formatFreshnessTime(item.as_of, dateOnly) : "Timestamp not supplied";
-}
+import { WatchButton } from "./WatchlistMenu";
 
 export function CompanyHeader({
   analysis,
   refreshing,
   refreshStatus,
+  watchlist,
   onRefresh,
   onGmeEasterEgg,
 }: {
   analysis: Analysis;
   refreshing: boolean;
   refreshStatus: RefreshStatus | null;
+  watchlist: WatchlistController;
   onRefresh: () => void;
   onGmeEasterEgg: () => void;
 }) {
-  const classification = [analysis.company.sector, analysis.company.industry].filter(Boolean).join(" / ");
-  const peg = analysis.valuation.growth_projection.peg_ratio;
-  const freshness = analysis.freshness;
-  const statusLabel = refreshing
-    ? "Refreshing"
-    : refreshStatus?.outcome === "error"
-      ? "Refresh failed"
-      : freshness?.page_status === "stale" || freshness?.page_status === "refreshing"
-        ? "Stale"
-        : "Fresh";
-  const statusTone = statusLabel === "Refresh failed"
-    ? "red"
-    : statusLabel === "Stale"
-      ? "warm-gray"
-      : "green";
-  const quoteProvider = analysis.quote.provider.replace(/\s+delayed quote$/i, "");
-  const gmeClicks = useRef(0);
-  const gmeResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    gmeClicks.current = 0;
-    if (gmeResetTimer.current) clearTimeout(gmeResetTimer.current);
-    return () => {
-      if (gmeResetTimer.current) clearTimeout(gmeResetTimer.current);
-    };
-  }, [analysis.company.ticker]);
+  const { company, quote, freshness } = analysis;
+  const gmeClicks = useRef<number[]>([]);
+  const stale = freshness?.page_status === "stale" || freshness?.page_status === "refreshing";
+  const status = refreshStatus?.message ?? (stale ? "Showing saved data while sources update." : "");
+  const logo = <CompanyLogo ticker={company.ticker} name={company.name} size="lg" priority alt="" />;
 
   function handleGmeLogoClick() {
-    if (gmeResetTimer.current) clearTimeout(gmeResetTimer.current);
-    gmeClicks.current += 1;
-    if (gmeClicks.current >= 3) {
-      gmeClicks.current = 0;
-      gmeResetTimer.current = null;
-      onGmeEasterEgg();
-      return;
-    }
-    gmeResetTimer.current = setTimeout(() => { gmeClicks.current = 0; }, 1400);
+    const now = performance.now();
+    gmeClicks.current = [...gmeClicks.current.filter((time) => now - time < 2800), now];
+    if (gmeClicks.current.length < 3) return;
+    gmeClicks.current = [];
+    onGmeEasterEgg();
   }
 
   return (
-    <section className="company-header">
-      <div className="company-identity">
-        {analysis.company.ticker === "GME" ? <button type="button" className="company-logo-easter-trigger" aria-label="GameStop logo" onClick={handleGmeLogoClick}>
-          <CompanyLogo ticker={analysis.company.ticker} name={analysis.company.name} size="lg" priority className="company-avatar" />
-        </button> : <CompanyLogo ticker={analysis.company.ticker} name={analysis.company.name} size="lg" priority className="company-avatar" />}
-        <div className="company-overview">
-          <div className="company-title-row">
-            <h1>{analysis.company.name}</h1>
-            <span>{analysis.company.ticker}</span>
-            <Tag type={statusTone}>{statusLabel}</Tag>
-            <button
-              type="button"
-              className={`company-refresh-button${refreshing ? " is-refreshing" : ""}`}
-              aria-label={refreshing ? "Refreshing data" : "Refresh data"}
-              title={refreshing ? "Refreshing data" : "Refresh data"}
-              disabled={refreshing}
-              onClick={onRefresh}
-            >
-              <Renew size={16} aria-hidden="true" />
+    <header className="company-header">
+      <div className="wrap company-header-inner">
+        {company.ticker === "GME"
+          ? <button type="button" className="logo-button" aria-label="GameStop logo" onClick={handleGmeLogoClick}>{logo}</button>
+          : logo}
+        <div className="company-name">
+          <h1>{company.name}</h1>
+          <p>
+            <b>{company.ticker}</b> {[company.exchange, company.industry ?? company.sector].filter(Boolean).join(", ") || "SEC reporting company"}
+          </p>
+          <div className="company-actions">
+            <WatchButton ticker={company.ticker} name={company.name} watchlist={watchlist} />
+            <button type="button" className="quiet-button" disabled={refreshing} onClick={onRefresh}>
+              <Renew size={16} aria-hidden="true" className={refreshing ? "spin" : undefined} />
+              {refreshing ? "Refreshing" : "Refresh"}
             </button>
+            <span className="refresh-status" role="status">{status}</span>
           </div>
-          <span className="company-refresh-status" aria-live="polite">{refreshStatus?.message || (statusLabel === "Stale" && freshness
-            ? `Saved data: filing ${freshnessDisplay(freshness.financials, true)}, quote ${freshnessDisplay(freshness.quote, true)}. Refresh is pending or unavailable.`
-            : null)}</span>
-          <p>{analysis.company.exchange || "US listed"} / {classification || "SEC reporting company"}</p>
+        </div>
+        <div className="company-quote">
+          <strong>{money(quote.price)}</strong>
+          {quote.change != null && quote.change_percent != null && (
+            <span className={`change ${changeTone(quote.change)}`}>
+              {quote.change > 0 ? "+" : quote.change < 0 ? "\u2212" : ""}{money(Math.abs(quote.change))} ({signedPercent(quote.change_percent)}) today
+            </span>
+          )}
+          <small>As of {formatFreshnessTime(quote.as_of)}{quote.source_url && <>, <a href={quote.source_url} target="_blank" rel="noreferrer">{quote.provider.replace(/\s+delayed quote$/i, "")}</a></>}</small>
         </div>
       </div>
-      <div className="company-quote">
-          <div className="company-price-line">
-            <strong>{money(analysis.quote.price)}</strong>
-          </div>
-          <small>
-            As of {analysis.quote.as_of}, {analysis.quote.source_url ? (
-              <a
-                href={analysis.quote.source_url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Open ${analysis.quote.provider} source`}
-              >
-                {quoteProvider}
-              </a>
-            ) : quoteProvider}
-          </small>
-      </div>
-      <div className="company-snapshot" aria-label="Company market snapshot">
-        <div><span>Market cap</span><strong>{compactMoney(analysis.metrics.market_cap)}</strong></div>
-        <div><span>P / E</span><strong>{multiple(analysis.metrics.pe)}</strong></div>
-        <div><span>PEG</span><strong>{peg == null ? "N/A" : peg.toFixed(2)}</strong></div>
-        <div><span>Price / book</span><strong>{multiple(analysis.metrics.price_to_book)}</strong></div>
-      </div>
-      {freshness && (
-        <details className="company-source-details">
-          <summary>Source timestamps and freshness</summary>
-        <div className="freshness-strip" aria-label="Data freshness">
-          <div><span>Financial filing</span><strong>{freshnessDisplay(freshness.financials, true)}</strong><small>{freshness.financials.status}</small></div>
-          <div><span>Quote updated</span><strong>{freshnessDisplay(freshness.quote)}</strong><small>{freshness.quote.status}</small></div>
-          <div><span>Estimates updated</span><strong>{freshnessDisplay(freshness.analyst_estimates)}</strong><small>{freshness.analyst_estimates.status}</small></div>
-          <div><span>Comparable set</span><strong>{freshnessDisplay(freshness.comps)}</strong><small>{freshness.comps.status}</small></div>
-        </div>
-        </details>
-      )}
-    </section>
+    </header>
   );
 }

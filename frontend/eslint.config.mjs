@@ -36,6 +36,7 @@ export default defineConfig([
       ],
       // The terminal intentionally initializes and resets request-backed state in effects.
       "react-hooks/set-state-in-effect": "off",
+      "jsx-a11y/label-has-associated-control": ["error", { controlComponents: ["NumberInput", "PercentInput"], depth: 3 }],
       // CompanyLogo uses native image events to fail over across external logo providers.
       "@next/next/no-img-element": "off",
     },
