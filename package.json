@@ -3,9 +3,15 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
-  "workspaces": ["sites-app", "frontend"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "sites-app",
+    "frontend"
+  ],
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "dev": "npm run dev -w sites-app",
     "build": "npm run build -w sites-app",
     "start": "npm run start -w sites-app",

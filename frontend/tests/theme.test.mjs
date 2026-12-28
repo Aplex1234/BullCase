@@ -3,9 +3,9 @@ import test from "node:test";
 import * as theme from "../hooks/useTerminalTheme.ts";
 
 test("theme loading tolerates denied browser storage and invalid preferences", () => {
-  assert.equal(theme.readSavedTheme(() => { throw new Error("SecurityError"); }), "dark");
-  assert.equal(theme.readSavedTheme(() => ({ getItem: () => "invalid" })), "dark");
-  assert.equal(theme.readSavedTheme(() => ({ getItem: () => "light" })), "light");
+  assert.equal(theme.readSavedTheme(() => { throw new Error("SecurityError"); }), "light");
+  assert.equal(theme.readSavedTheme(() => ({ getItem: () => "invalid" })), "light");
+  assert.equal(theme.readSavedTheme(() => ({ getItem: () => "dark" })), "dark");
 });
 
 test("saving a theme tolerates full storage and preserves valid preferences", () => {

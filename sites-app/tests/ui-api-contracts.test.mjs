@@ -26,7 +26,10 @@ const TERMINAL_SOURCE_FILES = [
   "../../frontend/components/CompanyHeader.tsx",
   "../../frontend/components/CompanySearch.tsx",
   "../../frontend/components/TerminalHeader.tsx",
-  "../../frontend/components/TerminalNavigation.tsx",
+  "../../frontend/components/CompanyWorkspace.tsx",
+  "../../frontend/components/HomeView.tsx",
+  "../../frontend/components/OverviewView.tsx",
+  "../../frontend/lib/routes.ts",
   "../../frontend/hooks/useCompanyAnalysis.ts",
   "../../frontend/hooks/useSecuritySearch.ts",
   "../../frontend/hooks/useTerminalTheme.ts",
@@ -92,10 +95,9 @@ async function render() {
 test("labels AI Research and separates filing date concepts", async () => {
   const component = await readTerminalSources();
   assert.match(component, /label: "AI Research"/);
-  assert.match(component, />Fiscal period</);
-  assert.match(component, />Report period ending</);
-  assert.match(component, />Filing form</);
-  assert.match(component, />Filing date</);
+  for (const heading of ["Form", "Fiscal period", "Period ending", "Filed"]) {
+    assert.match(component, new RegExp(`>${heading}<`), heading);
+  }
 });
 
 test("server-renders the BullCase terminal", async () => {
@@ -105,110 +107,70 @@ test("server-renders the BullCase terminal", async () => {
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>BullCase \| Equity Research Terminal<\/title>/i);
+  assert.match(html, /<title>BullCase \| Company research, straight from the filings<\/title>/i);
   assert.match(html, /BullCase/);
   assert.match(html, /Ticker or company/);
   assert.match(html, /Research software\. Not investment advice\./);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
 });
 
-test("account panel supports sign-in, encrypted provider setup, favorites, and appearance", async () => {
-  const profile = await readFile(new URL("../../frontend/components/ProfilePanel.tsx", import.meta.url), "utf8");
+test("the interface works without an account while the account API stays protected", async () => {
+  const component = await readTerminalSources();
   const privacy = await readFile(new URL("../app/privacy/page.tsx", import.meta.url), "utf8");
-  const header = await readFile(new URL("../../frontend/components/TerminalHeader.tsx", import.meta.url), "utf8");
-  const favoriteButton = await readFile(new URL("../../frontend/components/FavoriteButton.tsx", import.meta.url), "utf8");
-  const navigation = await readFile(new URL("../../frontend/components/TerminalNavigation.tsx", import.meta.url), "utf8");
   const accountRoute = await readFile(new URL("../app/api/v1/account/route.ts", import.meta.url), "utf8");
   const favoriteRoute = await readFile(new URL("../app/api/v1/account/favorites/route.ts", import.meta.url), "utf8");
   const accountSettings = await readFile(new URL("../lib/server/account-settings.ts", import.meta.url), "utf8");
-  assert.match(header, /<ProfilePanel theme=\{theme\} onToggleTheme=\{onToggleTheme\}/);
-  assert.doesNotMatch(header, /className="theme-toggle"/);
-  assert.match(profile, /<dialog/);
-  assert.match(profile, /showModal\(\)/);
-  assert.match(profile, /trigger\.current\?\.focus\(\)/);
-  assert.match(profile, /aria-haspopup="dialog"/);
-  assert.match(profile, /type="radio"/);
-  assert.match(profile, /checked=\{theme === option\}/);
-  assert.match(profile, /if \(theme !== option\) onToggleTheme\(\)/);
-  assert.match(profile, /Sign in with ChatGPT/);
-  assert.match(profile, /type="password"/);
-  assert.match(profile, /Stored encrypted/);
-  assert.match(profile, /page === "favorites"/);
-  assert.match(profile, /No favorites yet/);
-  assert.match(profile, /heart beside your profile/);
-  assert.match(profile, /href="\/privacy">Privacy<\/a>/);
-  assert.match(privacy, /Privacy policy/);
-  assert.match(privacy, /AI Research and provider keys/);
+  assert.doesNotMatch(component, /Sign in with ChatGPT|signin-with-chatgpt/);
   assert.match(privacy, /GarretLipkin@gmail\.com/);
-  assert.doesNotMatch(privacy, /OPERATOR_NAME_TO_CONFIRM/);
-  assert.doesNotMatch(navigation, /label: "Favorites"/);
-  assert.match(header, /<FavoriteButton ticker=\{ticker\} account=\{account\}/);
-  assert.match(favoriteButton, /FavoriteFilled/);
-  assert.match(favoriteButton, /aria-pressed=\{favorite\}/);
-  assert.match(favoriteButton, /Favorited companies are saved in Profile\./);
-  assert.match(favoriteButton, /bullcase:favorites-profile-tip/);
   assert.match(accountRoute, /Cross-origin account changes are not allowed/);
   assert.match(favoriteRoute, /Cross-origin account changes are not allowed/);
   assert.match(favoriteRoute, /readBoundedJson\(request, 2048\)/);
   assert.match(accountRoute, /Cache-Control.*private, no-store/);
   assert.match(accountSettings, /AES-GCM/);
-  assert.match(accountSettings, /INSERT INTO favorite_stocks/);
-  assert.match(accountSettings, /DELETE FROM favorite_stocks/);
   assert.doesNotMatch(accountSettings, /console\.(?:log|warn|error).*apiKey/);
-  assert.doesNotMatch(profile, /type="email"|localStorage/);
 });
 
-test("keeps the quote concise and lets users dismiss source warnings", async () => {
-  const terminal = await readFile(new URL("../../frontend/components/ResearchTerminal.tsx", import.meta.url), "utf8");
+test("AI provider keys are stored only when the user asks", async () => {
+  const view = await readFile(new URL("../../frontend/components/AIResearchView.tsx", import.meta.url), "utf8");
+  assert.match(view, /Remember keys in this browser/);
+  assert.match(view, /showKey \? "text" : "password"/);
+  assert.match(view, /useState\(false\);[\s\S]*?setRemember|\[remember, setRemember\] = useState\(false\)/);
+});
+
+test("dates the quote and lets users dismiss source warnings", async () => {
+  const workspace = await readFile(new URL("../../frontend/components/CompanyWorkspace.tsx", import.meta.url), "utf8");
   const notification = await readFile(new URL("../../frontend/components/BullCasePrimitives.tsx", import.meta.url), "utf8");
   const companyHeader = await readFile(new URL("../../frontend/components/CompanyHeader.tsx", import.meta.url), "utf8");
-  const terminalHeader = await readFile(new URL("../../frontend/components/TerminalHeader.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(terminalHeader, /Coverage|SEC \+ public news/);
-  assert.doesNotMatch(companyHeader, /Delayed market price|>Market price<|\svia\s/);
-  assert.match(companyHeader, /As of \{analysis\.quote\.as_of\}/);
+  assert.match(companyHeader, /As of \{formatFreshnessTime\(quote\.as_of\)\}/);
+  assert.match(companyHeader, /href=\{quote\.source_url\}/);
   assert.match(notification, /aria-label=\{`Dismiss \$\{title\.toLowerCase\(\)\}`\}/);
-  assert.match(notification, /onClick=\{onClose\}/);
-  assert.match(terminal, /dismissedWarnings\.has\(warningKey\)/);
-  assert.match(terminal, /onClose=\{\(\) => dismissSourceWarning\(warningKey\)\}/);
+  assert.match(workspace, /dismissedWarnings\.has\(warning\)/);
+  assert.match(workspace, /onClose=\{\(\) => dismissSourceWarning\(warning\)\}/);
 });
 
-test("keeps the comps matrix readable and horizontally contained", async () => {
-  const css = await readFile(new URL("../../frontend/app/premium.css", import.meta.url), "utf8");
-  const workspaceCss = await readFile(new URL("../../frontend/app/analyst-workspace.css", import.meta.url), "utf8");
-  const component = await readTerminalSources();
+test("keeps weak peers out of the comparison", async () => {
   const analysis = await readAnalysisSources();
-  assert.match(css, /\.comps-matrix-scroll\s*\{[^}]*overflow-x:\s*auto/s);
-  assert.match(css, /\.comps-matrix-table\s*\{[^}]*width:\s*100%[^}]*min-width:\s*1120px/s);
-  assert.match(css, /\.comps-company-link\s*\{[^}]*text-align:\s*left/s);
-  assert.match(workspaceCss, /\.comps-page \.peer-profile-card\s*\{[^}]*min-height:\s*0[^}]*align-content:\s*start/s);
-  assert.match(workspaceCss, /\.comps-page \.comps-matrix-table tbody th,[\s\S]*?\.comps-page \.comps-matrix-table tbody td\s*\{[^}]*vertical-align:\s*middle/s);
-  assert.doesNotMatch(component, /<p>\{analysis\.comps\.length \?/);
   assert.match(analysis, /selection_score >= minimumDisplayScore/);
   assert.match(analysis, /leaves the set empty instead of showing companies with weak product, customer, or business-model overlap/);
 });
 
 test("makes comparable company profiles directly navigable", async () => {
   const component = await readTerminalSources();
-  assert.match(component, /onClick=\{\(\) => onSelectCompany\(peer\.ticker\)\}/);
-  assert.match(component, /aria-label=\{`Open \$\{peer\.name\} profile`\}/);
+  assert.match(component, /onClick=\{\(\) => onSelectCompany\(row\.ticker\)\} aria-label=\{`Open \$\{row\.name\}`\}/);
 });
 
-test("opens every selected company on Overview", async () => {
+test("opens every selected company on Overview at its own address", async () => {
   const terminal = await readFile(new URL("../../frontend/components/ResearchTerminal.tsx", import.meta.url), "utf8");
-  assert.match(terminal, /const selectTicker = useCallback\(\(nextTicker: string\) => \{[\s\S]*?setTicker\(nextTicker\);[\s\S]*?setActivePage\("overview"\);/);
-  assert.match(terminal, /useSecuritySearch\(ticker, selectTicker\)/);
-  assert.match(terminal, /const openCompanyProfile = useCallback\(\(nextTicker: string\) => \{\s*if \(!openTicker\(nextTicker\)\) return;\s*\}, \[openTicker\]\)/);
+  assert.match(terminal, /openCompany = useCallback\(\(ticker: string\) => go\(\{ ticker, page: "overview" \}\)/);
+  assert.match(terminal, /useSecuritySearch\(route\.ticker \?\? "", openCompany\)/);
+  assert.match(terminal, /window\.history\.pushState/);
+  assert.match(terminal, /addEventListener\("popstate"/);
 });
 
-test("shows the company snapshot only on the intentionally preserved tabs", async () => {
-  const component = await readTerminalSources();
-  assert.match(component, /COMPANY_HEADER_PAGES = new Set<AnalysisSection>\(\[[\s\S]*?"overview"[\s\S]*?"buyTarget"[\s\S]*?"earnings"[\s\S]*?"filings"[\s\S]*?\]\)/);
-  assert.match(component, /COMPANY_HEADER_PAGES\.has\(activePage\) && \(/);
-  assert.match(component, /className="comps-peer-map"/);
-  assert.match(component, /className="risk-overview-hero"/);
-  assert.match(component, /RISK_WATCH_LABELS/);
-  assert.match(component, />What to watch</);
-  assert.doesNotMatch(component, /className="risk-overview-themes"/);
+test("serves company pages at stable addresses", async () => {
+  const response = await requestWorker("/stock/AAPL/financials", { headers: { accept: "text/html" } });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /AAPL/);
 });
 
 test("keeps restored startup focus from opening the security search menu", async () => {
@@ -218,11 +180,6 @@ test("keeps restored startup focus from opening the security search menu", async
   assert.match(component, /onChange=\{\(event\) => search\.changeInput\(event\.target\.value\)\}/);
   assert.match(component, /aria-activedescendant=\{search\.open && search\.highlightedIndex >= 0/);
   assert.match(component, /event\.key === "Escape"[\s\S]*?search\.close\(\)/);
-});
-
-test("keeps the full research navigation reachable on short desktop screens", async () => {
-  const css = await readFile(new URL("../../frontend/app/premium.css", import.meta.url), "utf8");
-  assert.match(css, /\.sidebar nav\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s);
 });
 
 test("returns a lightweight cold Overview before scheduling a protected full warm", async () => {
@@ -248,12 +205,12 @@ test("loads expensive research sections independently after Overview", async () 
   assert.match(route, /rebuildAnalysisSectionFromComponentCaches/);
   assert.match(route, /buildSectionSnapshot/);
   assert.match(api, /AnalysisSection/);
-  assert.match(component, /isAnalysisSectionLoaded\(analysis, activePage\)/);
+  assert.match(component, /isAnalysisSectionLoaded\(analysis, \w+\)/);
   assert.match(component, /fetchAnalysis\(ticker, controller\.signal, requestedSection, forceRefresh\)/);
   assert.match(service, /section === "comps"[\s\S]*?loadPeers/);
   assert.match(service, /section === "risks"[\s\S]*?loadRisks/);
   assert.match(service, /section === "news"[\s\S]*?loadNews/);
-  assert.match(service, /const estimates = sectionIncludesEstimates\(section\)\s*\? await loadEstimates/);
+  assert.match(service, /const estimates = sectionIncludesEstimates\(section\)\s*\? await (?:recoverOptionalSource\(\s*)?loadEstimates/);
 });
 
 test("shared section rules preserve detailed financials and estimates across every tab", () => {
@@ -314,8 +271,7 @@ test("provides a manual company refresh that bypasses the relevant component cac
   const service = await readFile(new URL("../lib/server/analysis-service.ts", import.meta.url), "utf8");
   const component = await readTerminalSources();
   const api = await readFile(new URL("../../frontend/lib/api.ts", import.meta.url), "utf8");
-  assert.match(component, /aria-label=\{refreshing \? "Refreshing data" : "Refresh data"\}/);
-  assert.doesNotMatch(component, />\{refreshing \? "Refreshing data" : "Refresh data"\}</);
+  assert.match(component, /refreshing \? "Refreshing" : "Refresh"/);
   assert.match(component, /fetchAnalysis\(refreshTicker, undefined, refreshSection, true\)/);
   assert.match(api, /method: forceRefresh \? "POST" : "GET"/);
   assert.doesNotMatch(api, /params\.set\("refresh", "1"\)/);
@@ -399,25 +355,19 @@ test("keeps server and browser freshness labels deterministic and the brand link
   const companyHeader = await readFile(new URL("../../frontend/components/CompanyHeader.tsx", import.meta.url), "utf8");
   const easterEgg = await readFile(new URL("../../frontend/components/TerminalEasterEgg.tsx", import.meta.url), "utf8");
   const notFound = await readFile(new URL("../app/not-found.tsx", import.meta.url), "utf8");
-  assert.match(component, /timeZone: "UTC"/);
-  assert.match(component, /aria-label="Go to BullCase overview"/);
-  assert.match(component, /onHome=\{\(\) => openCompanyProfile\("AAPL"\)\}/);
-  assert.match(header, /logoClicks\.current >= 5/);
+  assert.match(component, /onHome=\{goHome\}/);
+  assert.match(header, /logoClicks\.current\.length >= 5/);
   assert.match(header, /onEasterEgg\("market"\)/);
-  assert.match(header, /const now = performance\.now\(\)/);
-  assert.match(header, /now - lastLogoClick\.current > 325/);
-  assert.match(header, /now - firstLogoClick\.current > 1100/);
-  assert.match(header, /logoClicks\.current \+= 1;\s*onHome\(\);/);
+  assert.match(header, /now - time < 1100/);
   assert.doesNotMatch(header, /homeTimer|resetTimer|setTimeout/);
-  assert.match(companyHeader, /analysis\.company\.ticker === "GME"/);
-  assert.match(companyHeader, /gmeClicks\.current >= 3/);
-  assert.doesNotMatch(companyHeader, /analysis\.company\.ticker === "AAPL"/);
+  assert.match(companyHeader, /company\.ticker === "GME"/);
+  assert.match(companyHeader, /gmeClicks\.current\.length < 3\) return/);
+  assert.doesNotMatch(companyHeader, /company\.ticker === "AAPL"/);
   assert.match(easterEgg, /GAMESTOP \/ JANUARY 2021/);
   assert.match(easterEgg, /Bulls and bears market party/);
   assert.match(easterEgg, /To the moon!/);
   const animationCss = await readFile(new URL("../../frontend/components/terminal-easter-egg.css", import.meta.url), "utf8");
   assert.match(animationCss, /prefers-reduced-motion: reduce/);
-  assert.match(notFound, /404 \/ PAGE NOT FOUND/);
   assert.match(notFound, /href="\/"/);
 });
 
@@ -455,34 +405,23 @@ test("keeps excluded Overview sections explicitly unavailable", () => {
   assert.equal(financials.freshness.analyst_estimates.status, "cached");
 });
 
-test("keeps quote attribution clickable and Price Range navigation connected", async () => {
+test("presents the price range as a model estimate", async () => {
   const component = await readTerminalSources();
-  assert.match(component, /href=\{analysis\.quote\.source_url\}/);
   assert.match(component, /page === "buyTarget"\) return <PriceRangeView/);
-  assert.match(component, /key: "buyTarget", label: "Price Range"/);
-  assert.match(component, /Model estimates, not a target/);
+  assert.match(component, /key: "buyTarget", slug: "price-range"/);
+  assert.match(component, /estimates, not targets/);
   assert.match(component, /type="range"/);
-  assert.match(component, /It is not a BullCase recommendation/);
-  assert.match(component, /price-range-detail-sheet/);
-  assert.doesNotMatch(component, /BULLCASE BUY TARGET|SAFETY FACTOR|label="Buy target"/);
-  assert.doesNotMatch(component, /price-range-sources|>Data used</);
-  assert.match(component, /Timestamp not supplied/);
+  assert.match(component, /not a\s+recommendation/);
 });
 
-test("shows mobile horizontal-scroll hints and quarterly YoY and QoQ comparisons", async () => {
-  const terminal = await readTerminalSources();
+test("contains wide tables and compares quarters both ways", async () => {
   const explorer = await readFile(new URL("../../frontend/components/FinancialExplorer.tsx", import.meta.url), "utf8");
-  const css = await readFile(new URL("../../frontend/app/premium.css", import.meta.url), "utf8");
-  assert.match(terminal, /Swipe sideways for more sections/);
-  assert.match(terminal, /Swipe sideways to compare every metric/);
+  const css = await readFile(new URL("../../frontend/app/bullcase.css", import.meta.url), "utf8");
+  assert.match(explorer, /<TableScroll/);
+  assert.match(css, /\.table-scroll\s*\{[^}]*overflow-x:\s*auto/);
   assert.match(explorer, /"YoY"/);
   assert.match(explorer, /"QoQ"/);
   assert.match(explorer, /N\/M/);
-  assert.match(explorer, /YoY growth/);
-  assert.match(explorer, /QoQ growth/);
-  assert.match(explorer, /financial-growth-badge/);
-  assert.match(css, /\.financial-growth-badge[\s\S]*?font:\s*12px/);
-  assert.match(css, /@media \(max-width: 960px\)[\s\S]*?\.horizontal-scroll-hint\s*\{[\s\S]*?display:\s*block/);
 });
 
 test("plots quarterly YoY and QoQ growth on a separate percentage scale", () => {
