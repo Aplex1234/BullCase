@@ -32,10 +32,6 @@ npm run setup
 
 It is saved in `sites-app/.env`, which git ignores, and sent only to sec.gov. Restart the app afterwards.
 
-### Ask questions with AI (optional)
-
-The Ask AI page answers questions using only the company's SEC data. Add your own OpenRouter, Groq or Google AI Studio key on that page. No LLM is used for scores or valuations.
-
 ## What's on each page
 
 | Page | What it shows |
@@ -88,3 +84,7 @@ These cover both packages. `npm test` runs a production build first, then the fu
 ## Disclaimer
 
 This software is for research and education. It is not investment advice. Verify source filings and assumptions before making financial decisions.
+
+## License
+
+[MIT](LICENSE)
