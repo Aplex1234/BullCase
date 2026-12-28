@@ -181,6 +181,8 @@ export type Analysis = {
   metrics: Record<string, number | null>;
   valuation: {
     methods: Record<string, number | null>;
+    /** Peer multiples haven't loaded, so the fair value and score are not final. */
+    peers_pending?: boolean;
     assumptions: DcfAssumptions;
     reverse_dcf: { implied_revenue_growth: number | null; interpretation: string };
     growth_projection: {
