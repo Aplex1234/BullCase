@@ -3,6 +3,7 @@ import { readReferenceCache, writeReferenceCache } from "./reference-cache.ts";
 import type { AnalystEstimateRow, AnalystEstimates, NasdaqProfile, NasdaqScreenerRow, Quote } from "./analysis-types.ts";
 import { nasdaqClient } from "./nasdaq-client.ts";
 import { providerInvalidResponse } from "./provider-http.ts";
+import { yahooClient } from "./yahoo-client.ts";
 
 const COMPS_CACHE_TTL_MS = 15 * 60 * 1000;
 const NASDAQ_UNIVERSE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -168,20 +169,30 @@ export async function fetchNasdaqStockUniverse() {
 }
 
 export async function fetchPopularUniverseTickers(limit = 100) {
-  const universe = await fetchNasdaqStockUniverse();
-  return universe.rows
-    .map((row) => ({
-      ticker: String(row.symbol ?? "").trim().toUpperCase(),
-      name: String(row.name ?? ""),
-      marketCap: Number(String(row.marketCap ?? "").replaceAll(",", "")),
-    }))
-    .filter((row) => /^[A-Z][A-Z0-9.-]{0,9}$/.test(row.ticker) && Number.isFinite(row.marketCap) && row.marketCap > 0 && isOperatingCommonStock(row.name))
-    .sort((left, right) => right.marketCap - left.marketCap)
-    .slice(0, Math.max(0, limit))
-    .map((row) => row.ticker);
+  try {
+    const universe = await fetchNasdaqStockUniverse();
+    return universe.rows
+      .map((row) => ({
+        ticker: String(row.symbol ?? "").trim().toUpperCase(),
+        name: String(row.name ?? ""),
+        marketCap: Number(String(row.marketCap ?? "").replaceAll(",", "")),
+      }))
+      .filter((row) => /^[A-Z][A-Z0-9.-]{0,9}$/.test(row.ticker) && Number.isFinite(row.marketCap) && row.marketCap > 0 && isOperatingCommonStock(row.name))
+      .sort((left, right) => right.marketCap - left.marketCap)
+      .slice(0, Math.max(0, limit))
+      .map((row) => row.ticker);
+  } catch {
+    const payload = await yahooClient.getScreener<{
+      finance?: { result?: Array<{ quotes?: Array<{ symbol?: string; quoteType?: string; shortName?: string; longName?: string }> }> };
+    }>("most_actives", Math.min(25, Math.max(10, limit))).catch(() => null);
+    return (payload?.finance?.result?.[0]?.quotes ?? [])
+      .filter((row) => row.quoteType === "EQUITY" && /^[A-Z]{1,5}(?:-[A-Z])?$/.test(String(row.symbol ?? "")) && isOperatingCommonStock(String(row.shortName ?? row.longName ?? "")))
+      .slice(0, Math.max(0, limit))
+      .map((row) => String(row.symbol).toUpperCase());
+  }
 }
 
-export async function fetchQuote(ticker: string): Promise<Quote> {
+export async function fetchNasdaqQuote(ticker: string): Promise<Quote> {
   const [payload, summary] = await Promise.all([
     nasdaqClient.getQuoteInfo<{
       data?: {

@@ -1,6 +1,7 @@
-import { normalizeTicker } from "./security-master";
+import { normalizeTicker, resolveSecurity } from "./security-master";
 import { getCacheDatabase, scheduleBackgroundRefresh } from "./analysis-cache.ts";
 import { nasdaqClient } from "./nasdaq-client.ts";
+import { InvalidTickerError, ProviderRequestError } from "./provider-errors.ts";
 import { providerInvalidResponse } from "./provider-http.ts";
 import { yahooClient } from "./yahoo-client.ts";
 
@@ -25,7 +26,7 @@ export type StockPriceHistory = {
 
 export type PriceHistoryRange = "1d" | "1y" | "5y" | "max";
 
-const PRICE_HISTORY_SOURCE_VERSION = "price-history-v3";
+const PRICE_HISTORY_SOURCE_VERSION = "price-history-v4";
 const MEMORY_CACHE_TTLS: Record<PriceHistoryRange, number> = {
   "1d": 60 * 1000,
   "1y": 15 * 60 * 1000,
@@ -145,7 +146,10 @@ function refreshHistory(ticker: string, range: PriceHistoryRange) {
   const key = `${ticker}:${range}`;
   const current = priceHistoryRefreshes.get(key);
   if (current) return current;
-  const refresh = (range === "1y" ? getNasdaqHistory(ticker) : getYahooHistory(ticker, range))
+  const loader = range === "1y"
+    ? () => getYahooHistory(ticker, "1y").catch((yahooError) => getNasdaqHistory(ticker).catch(() => { throw yahooError; }))
+    : () => getYahooHistory(ticker, range);
+  const refresh = loader()
     .then(async (data) => {
       rememberHistory(data);
       await writePersistentHistory(data);
@@ -198,8 +202,8 @@ async function getNasdaqHistory(ticker: string): Promise<StockPriceHistory> {
   );
 }
 
-async function getYahooHistory(ticker: string, range: "1d" | "5y" | "max"): Promise<StockPriceHistory> {
-  const interval = range === "1d" ? "5m" : range === "5y" ? "1wk" : "1mo";
+async function getYahooHistory(ticker: string, range: PriceHistoryRange): Promise<StockPriceHistory> {
+  const interval = range === "1d" ? "5m" : range === "1y" ? "1d" : range === "5y" ? "1wk" : "1mo";
   const query = new URLSearchParams({
     range,
     interval,
@@ -281,5 +285,16 @@ export async function getStockPriceHistoryResult(rawTicker: string, requestedRan
     }
     return { data: persisted.data, isFresh: persisted.isFresh };
   }
-  return { data: await refreshHistory(ticker, range), isFresh: true };
+  try {
+    return { data: await refreshHistory(ticker, range), isFresh: true };
+  } catch (error) {
+    if (error instanceof ProviderRequestError && error.status === 404) {
+      try {
+        await resolveSecurity(ticker);
+      } catch (resolveError) {
+        if (resolveError instanceof InvalidTickerError) throw resolveError;
+      }
+    }
+    throw error;
+  }
 }

@@ -1,4 +1,5 @@
 import { requestProviderText } from "./provider-http.ts";
+import { DEFAULT_USER_AGENT } from "./sec-client.ts";
 
 export const googleNewsClient = {
   getIndustryFeed(query: string, ticker?: string | null) {
@@ -10,7 +11,7 @@ export const googleNewsClient = {
       url: `https://news.google.com/rss/search?${params}`,
       headers: {
         Accept: "application/rss+xml, application/xml, text/xml",
-        "User-Agent": "Mozilla/5.0 (compatible; BullCase/0.2; financial research)",
+        "User-Agent": DEFAULT_USER_AGENT,
       },
       timeoutMs: 7_000,
     });

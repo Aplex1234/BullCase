@@ -1,6 +1,5 @@
 import { normalizeTicker, resolveSecurity } from "./security-master.ts";
 import { extractRiskFactorThemes } from "./risk-factors.ts";
-import { summarizeCompanyDescription } from "./company-description.ts";
 import { extractPeerBusinessContext } from "./peer-selection.ts";
 import {
   normalizeCompanyFacts,
@@ -8,9 +7,12 @@ import {
   type SecCompanyFacts,
 } from "./sec-normalizer.ts";
 import { FinancialDataUnavailableError } from "./provider-errors.ts";
-import { secClient } from "./sec-client.ts";
-import { fetchNasdaqProfile } from "./nasdaq-provider.ts";
+import { hasSecContact, secClient } from "./sec-client.ts";
+import { fetchWikipediaCompanyDescription } from "./wikipedia-client.ts";
+import { fetchYahooProfile } from "./yahoo-provider.ts";
 import type { CompanyRisk, Filing, FinancialFingerprint, FinancialSource } from "./analysis-types.ts";
+
+export const SEC_RISKS_CONTACT_WARNING = "Set SEC_USER_AGENT to load risk factors from SEC filings.";
 
 const RISK_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const riskCache = new Map<string, { expiresAt: number; risks: CompanyRisk[] }>();
@@ -25,7 +27,7 @@ async function fetchFilingDocumentUrl(sourceUrl: string) {
 }
 
 export async function fetchPeerFilingContext(filing: Filing | undefined) {
-  if (!filing) return "";
+  if (!filing || !hasSecContact()) return "";
   return extractPeerBusinessContext(await fetchFilingDocumentUrl(filing.source_url));
 }
 
@@ -47,6 +49,7 @@ function fortyFExhibitUrls(html: string, filingUrl: string) {
 }
 
 async function fetchFilingRisks(filing: Filing): Promise<CompanyRisk[]> {
+  if (!hasSecContact()) return [];
   const cached = riskCache.get(filing.source_url);
   if (cached && cached.expiresAt > Date.now()) return cached.risks;
 
@@ -88,6 +91,7 @@ async function fetchFilingRisks(filing: Filing): Promise<CompanyRisk[]> {
 }
 
 export async function fetchCompanyRisks(financials: FinancialSource): Promise<CompanyRisk[]> {
+  if (!hasSecContact()) return [];
   const latestAnnualFiling = financials.filings.find((filing) => ["10-K", "20-F", "40-F"].includes(filing.form));
   return latestAnnualFiling ? fetchFilingRisks(latestAnnualFiling) : [];
 }
@@ -106,18 +110,23 @@ export async function fetchFinancialFingerprint(rawTicker: string): Promise<Fina
   };
 }
 
-export async function fetchFinancialSource(ticker: string, includeRisks = true): Promise<FinancialSource> {
+export async function fetchFinancialSource(
+  ticker: string,
+  includeRisks = true,
+  includeDescription = true,
+): Promise<FinancialSource> {
   const identity = await resolveSecurity(ticker);
   const cik = identity.cik;
-  const [facts, submissions, nasdaqProfile] = await Promise.all([
+  const [facts, submissions, yahooProfile] = await Promise.all([
     secClient.getCompanyFacts<SecCompanyFacts>(cik, ticker),
     secClient.getSubmissions<{
       name?: string;
       sicDescription?: string;
       exchanges?: string[];
+      tickers?: string[];
       filings?: { recent?: Record<string, string[]> };
     }>(cik, ticker),
-    fetchNasdaqProfile(ticker).catch(() => null),
+    fetchYahooProfile(ticker).catch(() => null),
   ]);
   const periods = normalizeCompanyFacts(facts);
   const quarterlyPeriods = normalizeQuarterlyCompanyFacts(facts);
@@ -134,21 +143,41 @@ export async function fetchFinancialSource(ticker: string, includeRisks = true):
     .filter((item: Filing) => ["10-K", "10-Q", "8-K", "20-F", "40-F", "6-K"].includes(item.form));
   const filings = relevantFilings.slice(0, 20);
   const latestAnnualFiling = relevantFilings.find((filing: Filing) => ["10-K", "20-F", "40-F"].includes(filing.form));
-  const filingRisks = includeRisks && latestAnnualFiling ? await fetchFilingRisks(latestAnnualFiling) : [];
-  const companyName = (nasdaqProfile?.name ?? submissions.name ?? identity.name).trim();
-  const nasdaqDescription = summarizeCompanyDescription(nasdaqProfile?.description ?? "", companyName);
-  const descriptionSource = nasdaqDescription ? "Nasdaq company profile" : "Unavailable";
-  const descriptionSourceUrl = nasdaqDescription
-    ? `https://www.nasdaq.com/market-activity/stocks/${ticker.toLowerCase()}/company-profile`
+
+  const companyName = (yahooProfile?.name ?? submissions.name ?? identity.name).trim();
+  const [filingRisks, wikiDescription] = await Promise.all([
+    includeRisks && latestAnnualFiling && hasSecContact()
+      ? fetchFilingRisks(latestAnnualFiling).catch(() => [] as CompanyRisk[])
+      : Promise.resolve([] as CompanyRisk[]),
+    includeDescription
+      ? fetchWikipediaCompanyDescription(
+        companyName,
+        [submissions.name ?? "", identity.name],
+        ticker,
+      ).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const description = wikiDescription?.description ?? null;
+  const descriptionSource = wikiDescription ? "Wikipedia" : "Unavailable";
+  const descriptionSourceUrl = wikiDescription
+    ? wikiDescription.sourceUrl
     : `https://www.sec.gov/edgar/browse/?CIK=${cik}&owner=exclude`;
+
+  const subTickers = (submissions.tickers ?? []).map((item) => normalizeTicker(String(item)));
+  const subIndex = subTickers.indexOf(normalizeTicker(ticker));
+  const exchange = (subIndex >= 0 ? submissions.exchanges?.[subIndex] : submissions.exchanges?.[0])
+    ?? yahooProfile?.exchange
+    ?? (identity.exchange !== "Unknown" ? identity.exchange : null);
+
   return {
     profile: {
       cik,
       name: companyName,
-      sector: nasdaqProfile?.sector ?? null,
-      industry: nasdaqProfile?.industry ?? submissions.sicDescription ?? null,
-      exchange: submissions.exchanges?.[0] ?? null,
-      description: nasdaqDescription,
+      sector: yahooProfile?.sector ?? null,
+      industry: yahooProfile?.industry ?? submissions.sicDescription ?? null,
+      exchange,
+      description,
       description_source: descriptionSource,
       description_source_url: descriptionSourceUrl,
     },

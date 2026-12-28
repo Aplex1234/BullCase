@@ -3,6 +3,7 @@ import {
   getCacheDatabase,
   releaseCacheRefreshLease,
 } from "./analysis-cache.ts";
+import { ANALYSIS_SCHEMA_VERSION, FINANCIAL_CACHE_VERSION } from "./model-versions.ts";
 import {
   MemoryFixedWindowCounter,
   coordinateColdBuild,
@@ -24,10 +25,16 @@ let cleanupSequence = 0;
 export type RequestLimitKind = "general" | "search" | "manual-refresh" | "cold-build";
 
 const REQUEST_LIMITS: Record<RequestLimitKind, { limit: number; windowMs: number }> = {
-  general: { limit: 50, windowMs: 60_000 },
-  search: { limit: 50, windowMs: 60_000 },
-  "manual-refresh": { limit: 5, windowMs: 60 * 60_000 },
-  "cold-build": { limit: 10, windowMs: 60_000 },
+  general: { limit: 120, windowMs: 60_000 },
+  search: { limit: 80, windowMs: 60_000 },
+  "manual-refresh": { limit: 10, windowMs: 60 * 60_000 },
+  "cold-build": { limit: 30, windowMs: 60_000 },
+};
+const LOCAL_REQUEST_LIMITS: Record<RequestLimitKind, { limit: number; windowMs: number }> = {
+  general: { limit: 600, windowMs: 60_000 },
+  search: { limit: 300, windowMs: 60_000 },
+  "manual-refresh": { limit: 60, windowMs: 60 * 60_000 },
+  "cold-build": { limit: 200, windowMs: 60_000 },
 };
 const RESEARCH_USER_LIMIT = { limit: 5, windowMs: 60_000 };
 const RESEARCH_SHARED_LIMIT = { limit: 100, windowMs: 86_400_000 };
@@ -133,7 +140,7 @@ export async function stampTrustedClientIdentity(request: Request) {
 
 export async function enforceRequestLimit(request: Request, kind: RequestLimitKind) {
   const identity = await requestIdentity(request);
-  const profile = REQUEST_LIMITS[kind];
+  const profile = identity === "local-development" ? LOCAL_REQUEST_LIMITS[kind] : REQUEST_LIMITS[kind];
   const result = await consumeFixedWindow(`request:${kind}`, identity, profile.limit, profile.windowMs);
   if (!result.allowed) throw new RequestRateLimitError(kind, result.retryAfterSeconds);
 }
@@ -216,7 +223,7 @@ async function writeBuildResult<T>(buildKey: string, value: T) {
 }
 
 export async function coordinateAnalysisBuild<T>(buildKey: string, build: () => Promise<T>) {
-  const versionedKey = `analysis-build:v1:${buildKey}`;
+  const versionedKey = `analysis-build:v${ANALYSIS_SCHEMA_VERSION}:${FINANCIAL_CACHE_VERSION}:${buildKey}`;
   const leaseKey = `cold:${versionedKey}`;
   return coordinateColdBuild({
     key: versionedKey,
