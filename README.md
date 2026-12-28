@@ -4,14 +4,23 @@ Type in a US-listed company and get an analysis built from its SEC filings: ten 
 
 ## Run it
 
-You need [Node.js](https://nodejs.org) 22.13 or newer.
+1. On GitHub, choose **Code**, then **Download ZIP**, and unzip it.
+2. Open the folder and double-click **Start BullCase.bat** on Windows or **Start BullCase.command** on a Mac.
+
+Your browser opens when it's ready. The first start takes a few minutes, because it downloads what the app needs, including Node.js if you don't have it. Later starts are quick. Close the window to stop the app.
+
+Your computer may warn you about a file from the internet. On Windows, choose **More info**, then **Run anyway**. On a Mac, allow it under **System Settings > Privacy & Security**.
+
+### From a terminal
+
+With [Node.js](https://nodejs.org) 22.13 or newer:
 
 ```text
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000.
+Then open http://localhost:3000.
 
 ### Turn on risk factors
 
