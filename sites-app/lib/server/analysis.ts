@@ -13,12 +13,14 @@ import {
 } from "./model-versions.ts";
 import {
   fetchAnalystEstimates,
-  fetchQuote,
 } from "./nasdaq-provider.ts";
-import { fetchFinancialSource } from "./sec-provider.ts";
+import { hasSecContact } from "./sec-client.ts";
+import { fetchFinancialSource, SEC_RISKS_CONTACT_WARNING } from "./sec-provider.ts";
 import { fetchComparableCompanies } from "./peer-data.ts";
+import { fetchQuote } from "./yahoo-provider.ts";
 import type {
   AnalysisSources,
+  AnalystEstimates,
   Assumptions,
 } from "./analysis-types.ts";
 
@@ -26,8 +28,8 @@ export {
   compactNasdaqStockUniverse,
   fetchAnalystEstimates,
   fetchPopularUniverseTickers,
-  fetchQuote,
 } from "./nasdaq-provider.ts";
+export { fetchQuote } from "./yahoo-provider.ts";
 export {
   fetchCompanyRisks,
   fetchFinancialFingerprint,
@@ -76,7 +78,33 @@ export async function buildAnalysis(
   if (valuation.base_value == null) warnings.push(valuation.methodology);
   const score = calculateScore(metrics, valuation);
   const buyTarget = calculateBuyTarget(metrics, valuation, score);
-  const analystEstimates = sources.analystEstimates ?? await fetchAnalystEstimates(ticker);
+  let analystEstimates: AnalystEstimates;
+  if (sources.analystEstimates) {
+    analystEstimates = sources.analystEstimates;
+  } else {
+    try {
+      analystEstimates = await fetchAnalystEstimates(ticker);
+    } catch {
+      warnings.push("Analyst estimates are currently unavailable.");
+      analystEstimates = {
+        quarterly: [],
+        annual: [],
+        provider: "Unavailable",
+        as_of: null,
+        source_url: `https://www.nasdaq.com/market-activity/stocks/${ticker.toLowerCase()}/earnings`,
+        disclosure: "Analyst estimates are currently unavailable.",
+      };
+    }
+  }
+  if (
+    !sources.financials
+    && !hasSecContact()
+    && financials.filingRisks.length === 0
+    && financials.filings.some((filing) => ["10-K", "20-F", "40-F"].includes(filing.form))
+    && !warnings.includes(SEC_RISKS_CONTACT_WARNING)
+  ) {
+    warnings.push(SEC_RISKS_CONTACT_WARNING);
+  }
   const latest = financials.periods.at(-1)!.values;
   const newsFeed = sources.newsFeed ?? {
     items: [],

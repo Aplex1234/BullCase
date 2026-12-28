@@ -1,6 +1,20 @@
 import type { AnalystEstimates, FinancialSource, PeerSet, Quote } from "./analysis.ts";
-import { byteLength, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
+import { byteLength, cacheIdentity, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
 import { recordCacheEvent } from "./cache-telemetry.ts";
+
+const MEMORY_COMPONENT_MAX_ENTRIES = 160;
+const memoryComponentCache = new Map<string, { sourceVersion: string; entry: CachedComponent<unknown> }>();
+
+function rememberComponent(ticker: string, component: ComponentName, sourceVersion: string, entry: CachedComponent<unknown>) {
+  const key = `${ticker.trim().toUpperCase()}:${component}`;
+  memoryComponentCache.delete(key);
+  memoryComponentCache.set(key, { sourceVersion, entry });
+  while (memoryComponentCache.size > MEMORY_COMPONENT_MAX_ENTRIES) {
+    const oldest = memoryComponentCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    memoryComponentCache.delete(oldest);
+  }
+}
 
 export type ComponentName = "quote" | "analyst_estimates" | "comps" | "risks" | "news";
 export type CachedComponent<T> = {
@@ -38,9 +52,16 @@ export function parseCachedComponentRow<T>(row: ComponentCacheRow, now = Date.no
 
 export async function readComponentCache<T>(ticker: string, component: ComponentName, sourceVersion: string): Promise<CachedComponent<T> | null> {
   const startedAt = Date.now();
-  const db = await getCacheDatabase();
-  if (!db) return null;
   const normalizedTicker = ticker.trim().toUpperCase();
+  const db = await getCacheDatabase();
+  if (!db) {
+    const memory = memoryComponentCache.get(`${normalizedTicker}:${component}`);
+    if (!memory || memory.sourceVersion !== sourceVersion) return null;
+    return {
+      ...(memory.entry as CachedComponent<T>),
+      isFresh: Date.parse(memory.entry.freshUntil) > startedAt,
+    };
+  }
   const row = await db.prepare(`
     SELECT cc.listing_id, cc.payload_json, cc.provider, cc.source_version,
       cc.fetched_at, cc.fresh_until, cc.last_successful_refresh, cc.json_bytes
@@ -73,13 +94,25 @@ export async function writeComponentCache<T>(
   refreshStartedAt = Date.now(),
   now = new Date(),
 ) {
-  const db = await getCacheDatabase();
-  if (!db) return null;
   const timestamp = now.toISOString();
-  const identity = await ensureIdentity(db, ticker, profile, timestamp);
-  const payloadJson = JSON.stringify(data);
   const freshUntil = new Date(now.getTime() + ttlMs).toISOString();
+  const payloadJson = JSON.stringify(data);
   const jsonBytes = byteLength(payloadJson);
+  const db = await getCacheDatabase();
+  if (!db) {
+    const identity = cacheIdentity(profile, ticker);
+    rememberComponent(identity.ticker, component, sourceVersion, {
+      data,
+      listingId: identity.listingId,
+      provider,
+      fetchedAt: timestamp,
+      freshUntil,
+      lastSuccessfulRefresh: timestamp,
+      isFresh: true,
+    });
+    return { ...identity, fetchedAt: timestamp, freshUntil, jsonBytes };
+  }
+  const identity = await ensureIdentity(db, ticker, profile, timestamp);
   await db.prepare(`
     INSERT INTO component_cache (
       listing_id, component, payload_json, provider, source_version, fetched_at,

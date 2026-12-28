@@ -49,6 +49,9 @@ export type FinancialSource = {
 export type Quote = {
   price: number;
   market_cap: number | null;
+  previous_close?: number | null;
+  change?: number | null;
+  change_percent?: number | null;
   as_of: string;
   currency: string;
   provider: string;

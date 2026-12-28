@@ -60,6 +60,25 @@ test("bounded shortlist admits adjacent classifications before descriptions are 
   assert.ok(shortlistPeerCandidates(target, Array.from({ length: 100 }, (_, i) => ({ ...candidate, ticker: `P${i}` })), 24).length <= 24);
 });
 
+test("retains exact same-industry diversified bank peers above the 55 relevance floor", () => {
+  const target = {
+    ticker: "JPM",
+    name: "JPMorgan Chase & Co.",
+    sector: "Financial Services",
+    industry: "Banks - Diversified",
+    marketCap: 840_000_000_000,
+    description: null,
+  };
+  const ranked = rankPeerCandidates(target, [
+    { ticker: "BAC", name: "Bank of America Corporation", sector: "Financial Services", industry: "Banks - Diversified", marketCap: null },
+    { ticker: "WFC", name: "Wells Fargo & Company", sector: "Financial Services", industry: "Banks - Diversified", marketCap: null },
+    { ticker: "C", name: "Citigroup Inc.", sector: "Financial Services", industry: "Banks - Diversified", marketCap: null },
+    { ticker: "KO", name: "The Coca-Cola Company", sector: "Consumer Defensive", industry: "Beverages - Non-Alcoholic", marketCap: null },
+  ]);
+  assert.deepEqual(ranked.map((peer) => peer.ticker).sort(), ["BAC", "C", "WFC"]);
+  assert.ok(ranked.every((peer) => peer.selectionScore >= 55));
+});
+
 test("shared semiconductor labels do not outweigh conflicting product segments", () => {
   const target = { ticker: "CPU", name: "Compute", sector: "Technology", industry: "Semiconductors", marketCap: 100e9, description: "Designs semiconductor CPUs and GPUs for accelerated computing." };
   const candidates = [
@@ -418,6 +437,8 @@ test("extracts product and customer context from a target annual filing", () => 
 
 test("loads annual filing context for peer selection through the filing URL", async () => {
   const originalFetch = globalThis.fetch;
+  const originalUa = process.env.SEC_USER_AGENT;
+  process.env.SEC_USER_AGENT = "BullCaseTest/0.2 test@example.invalid";
   globalThis.fetch = async () => new Response(
     "<h1>ITEM 1. BUSINESS</h1><p>We provide commercial banking, deposits and lending to businesses and consumers. Our customers also use wealth management, treasury, payment and investment services. We operate branches and digital channels that serve individuals, small businesses and large institutions across our primary markets.</p><h2>ITEM 1A. RISK FACTORS</h2>",
     { status: 200 },
@@ -434,5 +455,7 @@ test("loads annual filing context for peer selection through the filing URL", as
     assert.doesNotMatch(context, /RISK FACTORS/);
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalUa === undefined) delete process.env.SEC_USER_AGENT;
+    else process.env.SEC_USER_AGENT = originalUa;
   }
 });

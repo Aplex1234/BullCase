@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { extractRiskFactorThemes } from "../lib/server/risk-factors.ts";
 import { fetchCompanyRisks } from "../lib/server/analysis.ts";
-import { fetchCompanyNews, parsePolicyNews, dedupeAndSort } from "../lib/server/news.ts";
+import { fetchCompanyNews, isThirdPartyEventMention, parsePolicyNews, dedupeAndSort } from "../lib/server/news.ts";
 import { createFederalReserveClient } from "../lib/server/federal-reserve-client.ts";
 
 test("official policy feeds are bounded, dated, attributed, and never assigned to a company", () => {
@@ -199,6 +199,59 @@ test("separates focused ticker mentions from direct company coverage", async () 
   }
 });
 
+test("ranks third-party conference participation releases as mentions for the host without hardcoding tickers", async () => {
+  assert.equal(
+    isThirdPartyEventMention("LivaNova to Present at J.P. Morgan Healthcare Conference in January", "JPM", "JPMorgan Chase & Co."),
+    true,
+  );
+  assert.equal(
+    isThirdPartyEventMention("Acme Bio to Present at Goldman Sachs Healthcare Summit", "GS", "The Goldman Sachs Group, Inc."),
+    true,
+  );
+  assert.equal(
+    isThirdPartyEventMention("LivaNova to Present at J.P. Morgan Healthcare Conference in January", "LIVN", "LivaNova PLC"),
+    false,
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (request) => {
+    const url = String(request);
+    if (url.includes("query1.finance.yahoo.com")) {
+      return Response.json({
+        news: [
+          {
+            uuid: "conf-1",
+            title: "Acme Bio to Present at Goldman Sachs Healthcare Conference",
+            publisher: "GlobeNewswire",
+            link: "https://publisher.example/conf-1",
+            providerPublishTime: 1_786_573_900,
+            relatedTickers: ["ACME", "GS"],
+          },
+          {
+            uuid: "direct-1",
+            title: "Goldman Sachs Raises Quarterly Dividend After Strong Trading Quarter",
+            publisher: "MarketWire",
+            link: "https://publisher.example/direct-1",
+            providerPublishTime: 1_786_573_800,
+            relatedTickers: ["GS"],
+          },
+        ],
+      });
+    }
+    return Response.json({ data: { rows: [] } });
+  };
+
+  try {
+    const feed = await fetchCompanyNews({ ticker: "GS", name: "The Goldman Sachs Group, Inc.", sector: null, industry: null }, []);
+    const conf = feed.items.find((item) => item.id === "yahoo:conf-1");
+    const direct = feed.items.find((item) => item.id === "yahoo:direct-1");
+    assert.equal(conf?.relevance, "ticker");
+    assert.equal(direct?.relevance, "direct");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("preserves company, industry and filing coverage under the global news limit", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (request) => {
@@ -315,8 +368,31 @@ test("extracts principal risks from a 40-F and respects the next report section"
   assert.ok(themes.flatMap((theme) => theme.evidence).every((evidence) => !evidence.includes("outside the risk section")));
 });
 
+test("skips SEC filing risk fetches when SEC_USER_AGENT has no contact", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalUa = process.env.SEC_USER_AGENT;
+  delete process.env.SEC_USER_AGENT;
+  let called = false;
+  globalThis.fetch = async () => {
+    called = true;
+    throw new Error("Should not fetch www.sec.gov without contact");
+  };
+  try {
+    const risks = await fetchCompanyRisks({
+      filings: [{ form: "10-K", filing_date: "2026-03-01", report_date: "2025-12-31", accession_number: "test-10k", source_url: "https://www.sec.gov/Archives/edgar/data/1/10k.htm" }],
+    });
+    assert.deepEqual(risks, []);
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUa !== undefined) process.env.SEC_USER_AGENT = originalUa;
+  }
+});
+
 test("follows a 40-F Annual Information Form exhibit when the wrapper has no risk section", async () => {
   const originalFetch = globalThis.fetch;
+  const originalUa = process.env.SEC_USER_AGENT;
+  process.env.SEC_USER_AGENT = "BullCaseTest/0.2 test@example.invalid";
   const wrapperUrl = "https://www.sec.gov/Archives/edgar/data/1/wrapper40f.htm";
   const exhibitUrl = "https://www.sec.gov/Archives/edgar/data/1/exhibit99-1.htm";
   globalThis.fetch = async (request) => {
@@ -338,5 +414,7 @@ test("follows a 40-F Annual Information Form exhibit when the wrapper has no ris
     assert.match(`${risks[0].detail} ${risks[0].evidence.join(" ")}`, /commodity price/i);
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalUa === undefined) delete process.env.SEC_USER_AGENT;
+    else process.env.SEC_USER_AGENT = originalUa;
   }
 });

@@ -63,7 +63,11 @@ type NasdaqNewsRow = {
 
 const NEWS_LIMIT = 24;
 const COMPANY_ITEM_LIMIT = 12;
+const MENTION_ITEM_LIMIT = 4;
 const INDUSTRY_ITEM_LIMIT = 8;
+
+const EVENT_PARTICIPATION_PATTERN = /\b(?:to\s+present|will\s+present|presents?|presenting|to\s+speak|will\s+speak|speaking|to\s+participate|will\s+participate|participating|announces?\s+participation|to\s+attend|will\s+attend|to\s+host\s+(?:a\s+)?fireside\s+chat)\s+(?:at|in)\b/i;
+const EVENT_VENUE_PATTERN = /\b(?:conference|summit|symposium|forum|investor\s+day|fireside\s+chat|expo|showcase)\b/i;
 
 function decodeEntities(value: string): string {
   const named: Record<string, string> = {
@@ -139,6 +143,22 @@ function mentionsCompany(value: string, ticker: string, name: string) {
   return companyTokens(name).some((token) => new RegExp(`(^|[^a-z0-9])${escapeRegExp(token)}([^a-z0-9]|$)`).test(normalized));
 }
 
+export function isThirdPartyEventMention(title: string, ticker: string, name: string): boolean {
+  const match = EVENT_PARTICIPATION_PATTERN.exec(title);
+  if (!match || match.index == null) return false;
+  const eventClause = title.slice(match.index);
+  if (!EVENT_VENUE_PATTERN.test(eventClause)) return false;
+  const subjectClause = title.slice(0, match.index).trim();
+  if (!subjectClause) return false;
+  return !mentionsCompany(subjectClause, ticker, name);
+}
+
+function selectBoundedCompanyItems(items: NewsItem[]): NewsItem[] {
+  const direct = items.filter((item) => item.relevance === "direct");
+  const mentions = items.filter((item) => item.relevance !== "direct").slice(0, MENTION_ITEM_LIMIT);
+  return [...direct, ...mentions].slice(0, COMPANY_ITEM_LIMIT);
+}
+
 function rssTag(block: string, tag: string): string {
   const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i"));
   return match?.[1] ?? "";
@@ -164,13 +184,21 @@ export function dedupeAndSort(items: NewsItem[]): NewsItem[] {
       return true;
     });
   const selected: NewsItem[] = [];
+  const firstDirectCompany = unique.find((item) => item.scope === "company" && item.relevance === "direct");
+  if (firstDirectCompany) selected.push(firstDirectCompany);
   for (const scope of ["company", "industry", "filing"] as const) {
+    if (scope === "company" && firstDirectCompany) continue;
     const first = unique.find((item) => item.scope === scope);
     if (first) selected.push(first);
   }
   for (const source of ["Federal Reserve (monetary policy)", "Federal Reserve (banking policy)"]) {
     const policy = unique.find((item) => item.source === source);
     if (policy && !selected.includes(policy)) selected.push(policy);
+  }
+  for (const item of unique) {
+    if (selected.length >= NEWS_LIMIT) break;
+    if (item.scope === "company" && item.relevance === "ticker") continue;
+    if (!selected.includes(item)) selected.push(item);
   }
   for (const item of unique) {
     if (selected.length >= NEWS_LIMIT) break;
@@ -181,12 +209,13 @@ export function dedupeAndSort(items: NewsItem[]): NewsItem[] {
 
 async function fetchYahooCompanyNews(company: NewsCompany): Promise<NewsItem[]> {
   const payload = await yahooClient.getCompanyNews<{ news?: YahooNewsRow[] }>(company.ticker);
-  return (payload.news ?? []).flatMap((row): NewsItem[] => {
+  const items = (payload.news ?? []).flatMap((row): NewsItem[] => {
     const title = cleanText(row.title, 220);
     const link = safeUrl(row.link);
     const publishedAt = isoDate(row.providerPublishTime);
     const relatedTickers = (row.relatedTickers ?? []).map((ticker) => ticker.toUpperCase());
-    const directMention = title ? mentionsCompany(title, company.ticker, company.name) : false;
+    const thirdPartyEvent = title ? isThirdPartyEventMention(title, company.ticker, company.name) : false;
+    const directMention = title && !thirdPartyEvent ? mentionsCompany(title, company.ticker, company.name) : false;
     const focusedTickerMatch = relatedTickers.includes(company.ticker) && relatedTickers.length <= 2;
     if (!title || !link || !publishedAt || (!directMention && !focusedTickerMatch)) return [];
     const image = [...(row.thumbnail?.resolutions ?? [])]
@@ -206,17 +235,19 @@ async function fetchYahooCompanyNews(company: NewsCompany): Promise<NewsItem[]> 
       relevance: directMention ? "direct" : "ticker",
       image_url: image,
     }];
-  }).slice(0, COMPANY_ITEM_LIMIT);
+  });
+  return selectBoundedCompanyItems(items);
 }
 
 async function fetchNasdaqCompanyNews(company: NewsCompany): Promise<NewsItem[]> {
   const payload = await nasdaqClient.getCompanyNews<{ data?: { rows?: NasdaqNewsRow[] } }>(company.ticker);
-  return (payload.data?.rows ?? []).flatMap((row): NewsItem[] => {
+  const items = (payload.data?.rows ?? []).flatMap((row): NewsItem[] => {
     const title = cleanText(row.title, 220);
     const summary = cleanText(row.description, 300);
     const link = safeUrl(row.url, "https://www.nasdaq.com");
     const publishedAt = isoDate(row.created);
-    const titleMention = title ? mentionsCompany(title, company.ticker, company.name) : false;
+    const thirdPartyEvent = title ? isThirdPartyEventMention(title, company.ticker, company.name) : false;
+    const titleMention = title && !thirdPartyEvent ? mentionsCompany(title, company.ticker, company.name) : false;
     const summaryMention = summary ? mentionsCompany(summary, company.ticker, company.name) : false;
     if (!title || !link || !publishedAt || (!titleMention && !summaryMention)) return [];
     return [{
@@ -232,7 +263,8 @@ async function fetchNasdaqCompanyNews(company: NewsCompany): Promise<NewsItem[]>
       relevance: titleMention ? "direct" : "ticker",
       image_url: null,
     }];
-  }).slice(0, COMPANY_ITEM_LIMIT);
+  });
+  return selectBoundedCompanyItems(items);
 }
 
 async function fetchGoogleIndustryNews(company: NewsCompany, industryQuery: string): Promise<NewsItem[]> {

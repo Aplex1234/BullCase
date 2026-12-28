@@ -55,6 +55,50 @@ test("missing investment totals do not turn cash alone into complete net debt", 
   assert.equal(calculateMetrics([period], 10).net_debt, null);
 });
 
+test("uses combined cash and short-term investments and capital-lease debt totals without double counting", () => {
+  const [koStyle] = normalizeCompanyFacts(payload({
+    Revenues: fact([annual(47_941_000_000)]),
+    CashAndCashEquivalentsAtCarryingValue: fact([annual(10_270_000_000, { start: undefined })]),
+    MarketableSecurities: fact([annual(1_934_000_000, { start: undefined })]),
+    CashCashEquivalentsAndShortTermInvestments: fact([annual(13_872_000_000, { start: undefined })]),
+    LongTermDebtAndCapitalLeaseObligations: fact([annual(42_119_000_000, { start: undefined })]),
+    LongTermDebtAndCapitalLeaseObligationsCurrent: fact([annual(1_822_000_000, { start: undefined })]),
+    LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities: fact([annual(43_941_000_000, { start: undefined })]),
+    CommercialPaper: fact([annual(1_495_000_000, { start: undefined })]),
+  }));
+  assert.equal(koStyle.values.cash_and_investments, 13_872_000_000);
+  assert.equal(koStyle.provenance.cash_and_investments.taxonomy, "us-gaap:CashCashEquivalentsAndShortTermInvestments");
+  assert.equal(koStyle.values.total_debt, 45_436_000_000);
+  assert.equal(koStyle.values.net_debt, 31_564_000_000);
+
+  // When only LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities + Current + ShortTermBorrowings are reported,
+  // current maturities must not be added twice.
+  const [includingCurrentOnly] = normalizeCompanyFacts(payload({
+    Revenues: fact([annual(100)]),
+    CashAndCashEquivalentsAtCarryingValue: fact([annual(20, { start: undefined })]),
+    MarketableSecurities: fact([annual(5, { start: undefined })]),
+    LongTermDebtAndCapitalLeaseObligationsCurrent: fact([annual(10, { start: undefined })]),
+    LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities: fact([annual(100, { start: undefined })]),
+    ShortTermBorrowings: fact([annual(15, { start: undefined })]),
+  }));
+  assert.equal(includingCurrentOnly.values.cash_and_investments, 25);
+  assert.equal(includingCurrentOnly.values.total_debt, 115);
+  assert.equal(includingCurrentOnly.values.net_debt, 90);
+  assert.equal(
+    includingCurrentOnly.provenance.total_debt.taxonomy,
+    "us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+  );
+
+  // A combined total from a different balance date must not be substituted for the fiscal-year end.
+  const [mismatchedDate] = normalizeCompanyFacts(payload({
+    Revenues: fact([annual(100)]),
+    CashAndCashEquivalentsAtCarryingValue: fact([annual(10, { start: undefined })]),
+    CashCashEquivalentsAndShortTermInvestments: fact([annual(30, { start: undefined, end: "2025-06-30" })]),
+  }));
+  assert.equal(mismatchedDate.values.cash_and_investments, undefined);
+  assert.equal(mismatchedDate.provenance.cash_and_investments.status, "unavailable");
+});
+
 test("Q4 weighted shares use time weighting rather than subtracting three averages", () => {
   const rows = [1, 2, 3].map((q) => ({ form: "10-Q", fp: `Q${q}`, fy: 2025, start: `2025-${String((q - 1) * 3 + 1).padStart(2, "0")}-01`, end: ["2025-03-31", "2025-06-30", "2025-09-30"][q - 1], filed: ["2025-05-01", "2025-08-01", "2025-11-01"][q - 1], val: 100 }));
   const quarters = normalizeQuarterlyCompanyFacts(payload({

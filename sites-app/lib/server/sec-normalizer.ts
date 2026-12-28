@@ -116,7 +116,17 @@ const METRICS: Record<string, MetricDefinition> = {
   short_term_investments: {
     period: "instant",
     unit: "USD",
-    tags: ["ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesCurrent"],
+    tags: [
+      "ShortTermInvestments",
+      "MarketableSecuritiesCurrent",
+      "AvailableForSaleSecuritiesCurrent",
+      "MarketableSecurities",
+    ],
+  },
+  cash_and_investments: {
+    period: "instant",
+    unit: "USD",
+    tags: ["CashCashEquivalentsAndShortTermInvestments"],
   },
   total_assets: {
     period: "instant",
@@ -150,6 +160,7 @@ const METRICS: Record<string, MetricDefinition> = {
       "LongTermDebtAndFinanceLeaseObligationsNoncurrent",
       "LongTermDebtNoncurrent",
       "LongTermDebtAndCapitalLeaseObligationsNoncurrent",
+      "LongTermDebtAndCapitalLeaseObligations",
     ],
   },
   current_debt: {
@@ -158,6 +169,7 @@ const METRICS: Record<string, MetricDefinition> = {
     tags: [
       "LongTermDebtAndFinanceLeaseObligationsCurrent",
       "LongTermDebtCurrent",
+      "LongTermDebtAndCapitalLeaseObligationsCurrent",
     ],
   },
   short_term_borrowings: {
@@ -383,7 +395,24 @@ function adjustForStockSplits(
   adjustMetricForStockSplits(values, provenance, "diluted_eps", events, fallbackFiledAt);
 }
 
-function deriveFinancialValues(values: FinancialValues, provenance: NormalizedPeriod["provenance"]) {
+const LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION: MetricDefinition = {
+  period: "instant",
+  unit: "USD",
+  tags: ["LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"],
+};
+
+type ReportedCombinedTotals = {
+  longTermDebtIncludingCurrent?: {
+    value: number;
+    provenance: Record<string, string>;
+  };
+};
+
+function deriveFinancialValues(
+  values: FinancialValues,
+  provenance: NormalizedPeriod["provenance"],
+  combined: ReportedCombinedTotals = {},
+) {
   if (values.operating_cash_flow != null && values.capex != null) {
     setDerivedValue(
       values,
@@ -403,18 +432,22 @@ function deriveFinancialValues(values: FinancialValues, provenance: NormalizedPe
     );
   }
 
+  // A directly reported combined total replaces cash + short-term investments without double counting.
   // A missing investment tag is not a reported zero (issuer extensions may be absent).
-  const cashAndInvestments = values.cash != null && values.short_term_investments != null
-    ? values.cash + values.short_term_investments : undefined;
-  setDerivedValue(
-    values,
-    provenance,
-    "cash_and_investments",
-    cashAndInvestments,
-    "cash + short_term_investments",
-  );
+  let cashAndInvestments = values.cash_and_investments;
   if (cashAndInvestments == null) {
-    provenance.cash_and_investments = { status: "unavailable", reason: "Complete cash and current investments were not returned by SEC Company Facts." };
+    cashAndInvestments = values.cash != null && values.short_term_investments != null
+      ? values.cash + values.short_term_investments : undefined;
+    setDerivedValue(
+      values,
+      provenance,
+      "cash_and_investments",
+      cashAndInvestments,
+      "cash + short_term_investments",
+    );
+    if (cashAndInvestments == null) {
+      provenance.cash_and_investments = { status: "unavailable", reason: "Complete cash and current investments were not returned by SEC Company Facts." };
+    }
   }
 
   const shortTerm = values.short_term_borrowings ?? values.commercial_paper;
@@ -423,17 +456,36 @@ function deriveFinancialValues(values: FinancialValues, provenance: NormalizedPe
       "current portion of long-term debt + (short_term_borrowings or commercial_paper)");
   }
 
-  const totalDebt =
-    values.long_term_debt == null
-      ? values.current_debt
-      : values.long_term_debt + (values.current_debt ?? 0);
-  setDerivedValue(
-    values,
-    provenance,
-    "total_debt",
-    totalDebt,
-    "long_term_debt + current_debt",
-  );
+  let totalDebt: number | undefined;
+  if (values.long_term_debt != null) {
+    totalDebt = values.long_term_debt + (values.current_debt ?? 0);
+    setDerivedValue(
+      values,
+      provenance,
+      "total_debt",
+      totalDebt,
+      "long_term_debt + current_debt",
+    );
+  } else if (combined.longTermDebtIncludingCurrent != null) {
+    // LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities already includes the current portion of long-term debt.
+    totalDebt = combined.longTermDebtIncludingCurrent.value + (shortTerm ?? 0);
+    values.total_debt = totalDebt;
+    provenance.total_debt = shortTerm == null
+      ? combined.longTermDebtIncludingCurrent.provenance
+      : {
+          ...combined.longTermDebtIncludingCurrent.provenance,
+          formula: "long_term_debt_including_current + (short_term_borrowings or commercial_paper)",
+        };
+  } else {
+    totalDebt = values.current_debt;
+    setDerivedValue(
+      values,
+      provenance,
+      "total_debt",
+      totalDebt,
+      "long_term_debt + current_debt",
+    );
+  }
 
   if (totalDebt != null && cashAndInvestments != null) {
     setDerivedValue(
@@ -460,7 +512,14 @@ export function normalizeCompanyFacts(payload: SecCompanyFacts): NormalizedPerio
   const splits = stockSplitEvents(facts);
   const years = new Map<
     number,
-    { values: FinancialValues; provenance: NormalizedPeriod["provenance"]; meta: SecPoint }
+    {
+      values: FinancialValues;
+      provenance: NormalizedPeriod["provenance"];
+      meta: SecPoint;
+      instantEnds: Record<string, string | undefined>;
+      combined: ReportedCombinedTotals;
+      combinedDebtEnd?: string;
+    }
   >();
 
   for (const [metric, definition] of Object.entries(METRICS)) {
@@ -475,8 +534,9 @@ export function normalizeCompanyFacts(payload: SecCompanyFacts): NormalizedPerio
     }
 
     for (const [year, { point, tag }] of pointsByYear) {
-      const bucket = years.get(year) ?? { values: {}, provenance: {}, meta: point };
+      const bucket = years.get(year) ?? { values: {}, provenance: {}, meta: point, instantEnds: {}, combined: {} };
       bucket.values[metric] = Number(point.val);
+      if (definition.period === "instant") bucket.instantEnds[metric] = point.end;
       bucket.provenance[metric] = {
         provider: "SEC EDGAR Company Facts",
         taxonomy: `us-gaap:${tag}`,
@@ -489,14 +549,42 @@ export function normalizeCompanyFacts(payload: SecCompanyFacts): NormalizedPerio
     }
   }
 
+  for (const tag of LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION.tags) {
+    for (const point of annualPoints(facts[tag], LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION)) {
+      const year = pointYear(point);
+      if (year == null) continue;
+      const bucket = years.get(year);
+      if (!bucket || bucket.combined.longTermDebtIncludingCurrent != null) continue;
+      bucket.combinedDebtEnd = point.end;
+      bucket.combined.longTermDebtIncludingCurrent = {
+        value: Number(point.val),
+        provenance: {
+          provider: "SEC EDGAR Company Facts",
+          taxonomy: `us-gaap:${tag}`,
+          accession_number: point.accn ?? "",
+          filed: point.filed ?? "",
+          source_url: `https://www.sec.gov/Archives/edgar/data/${Number(payload.cik)}/${String(point.accn ?? "").replaceAll("-", "")}`,
+        },
+      };
+    }
+  }
+
   return [...years.entries()]
     .sort(([left], [right]) => left - right)
     .map(([fiscalYear, bucket]) => {
       const values = bucket.values;
       const provenance = bucket.provenance;
+      const balanceDate = bucket.meta.end;
+      if (balanceDate && bucket.instantEnds.cash_and_investments && bucket.instantEnds.cash_and_investments !== balanceDate) {
+        delete values.cash_and_investments;
+        delete provenance.cash_and_investments;
+      }
+      if (balanceDate && bucket.combinedDebtEnd && bucket.combinedDebtEnd !== balanceDate) {
+        delete bucket.combined.longTermDebtIncludingCurrent;
+      }
 
       adjustForStockSplits(values, provenance, splits, bucket.meta.filed);
-      deriveFinancialValues(values, provenance);
+      deriveFinancialValues(values, provenance, bucket.combined);
 
       return {
         fiscal_year: fiscalYear,
@@ -536,7 +624,14 @@ export function normalizeQuarterlyCompanyFacts(payload: SecCompanyFacts): Normal
   }
   const quarters = new Map<
     string,
-    { fiscalYear: number; quarter: 1 | 2 | 3 | 4; values: FinancialValues; provenance: NormalizedPeriod["provenance"]; meta: SecPoint }
+    {
+      fiscalYear: number;
+      quarter: 1 | 2 | 3 | 4;
+      values: FinancialValues;
+      provenance: NormalizedPeriod["provenance"];
+      meta: SecPoint;
+      combined: ReportedCombinedTotals;
+    }
   >();
 
   const writeMetric = (
@@ -550,7 +645,7 @@ export function normalizeQuarterlyCompanyFacts(payload: SecCompanyFacts): Normal
   ) => {
     if (!Number.isFinite(value)) return;
     const key = `${fiscalYear}-Q${quarter}`;
-    const bucket = quarters.get(key) ?? { fiscalYear, quarter, values: {}, provenance: {}, meta: point };
+    const bucket = quarters.get(key) ?? { fiscalYear, quarter, values: {}, provenance: {}, meta: point, combined: {} };
     if (bucket.values[metric] != null) return;
     bucket.values[metric] = value;
     bucket.provenance[metric] = {
@@ -658,11 +753,46 @@ export function normalizeQuarterlyCompanyFacts(payload: SecCompanyFacts): Normal
     }
   }
 
+  for (const tag of LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION.tags) {
+    for (const [key, point] of quarterlyPoints(facts[tag], LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION, "direct", identities)) {
+      const bucket = quarters.get(key);
+      if (!bucket || bucket.combined.longTermDebtIncludingCurrent != null) continue;
+      if (bucket.meta.end && point.end && point.end !== bucket.meta.end) continue;
+      bucket.combined.longTermDebtIncludingCurrent = {
+        value: Number(point.val),
+        provenance: {
+          provider: "SEC EDGAR Company Facts",
+          taxonomy: `us-gaap:${tag}`,
+          accession_number: point.accn ?? "",
+          filed: point.filed ?? "",
+          source_url: `https://www.sec.gov/Archives/edgar/data/${Number(payload.cik)}/${String(point.accn ?? "").replaceAll("-", "")}`,
+        },
+      };
+    }
+    for (const point of annualPoints(facts[tag], LONG_TERM_DEBT_INCLUDING_CURRENT_DEFINITION)) {
+      const fiscalYear = pointYear(point);
+      if (fiscalYear == null) continue;
+      const bucket = quarters.get(`${fiscalYear}-Q4`);
+      if (!bucket || bucket.combined.longTermDebtIncludingCurrent != null) continue;
+      if (bucket.meta.end && point.end && point.end !== bucket.meta.end) continue;
+      bucket.combined.longTermDebtIncludingCurrent = {
+        value: Number(point.val),
+        provenance: {
+          provider: "SEC EDGAR Company Facts",
+          taxonomy: `us-gaap:${tag}`,
+          accession_number: point.accn ?? "",
+          filed: point.filed ?? "",
+          source_url: `https://www.sec.gov/Archives/edgar/data/${Number(payload.cik)}/${String(point.accn ?? "").replaceAll("-", "")}`,
+        },
+      };
+    }
+  }
+
   return [...quarters.values()]
     .sort((left, right) => left.fiscalYear - right.fiscalYear || left.quarter - right.quarter)
     .map((bucket) => {
       adjustForStockSplits(bucket.values, bucket.provenance, splits, bucket.meta.filed);
-      deriveFinancialValues(bucket.values, bucket.provenance);
+      deriveFinancialValues(bucket.values, bucket.provenance, bucket.combined);
       return {
         fiscal_year: bucket.fiscalYear,
         fiscal_quarter: bucket.quarter,

@@ -1,5 +1,5 @@
 import type { Analysis } from "@/lib/types";
-import { byteLength, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
+import { byteLength, cacheIdentity, ensureIdentity, getCacheDatabase } from "./cache-database.ts";
 import { CACHE_TTLS } from "./cache-policy.ts";
 import { recordCacheEvent } from "./cache-telemetry.ts";
 import {
@@ -96,13 +96,23 @@ export async function readCachedAnalysis(ticker: string): Promise<CachedAnalysis
 
 export async function writeAnalysisSnapshot(analysis: Analysis, now = new Date()) {
   const startedAt = Date.now();
-  const db = await getCacheDatabase();
-  if (!db) return false;
   const timestamp = now.toISOString();
-  const identity = await ensureIdentity(db, analysis.company.ticker, analysis.company, timestamp);
-  const payloadJson = JSON.stringify(analysis);
   const generatedAt = analysis.provenance.generated_at || timestamp;
   const freshUntil = new Date(now.getTime() + CACHE_TTLS.analysis).toISOString();
+  const db = await getCacheDatabase();
+  if (!db) {
+    const identity = cacheIdentity(analysis.company, analysis.company.ticker);
+    writeHotAnalysisCache(identity.ticker, {
+      analysis,
+      listingId: identity.listingId,
+      generatedAt,
+      freshUntil,
+      isFresh: true,
+    }, now.getTime());
+    return identity;
+  }
+  const identity = await ensureIdentity(db, analysis.company.ticker, analysis.company, timestamp);
+  const payloadJson = JSON.stringify(analysis);
   const jsonBytes = byteLength(payloadJson);
   await db.prepare(`
     INSERT INTO analysis_cache (
