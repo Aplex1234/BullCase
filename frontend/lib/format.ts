@@ -3,6 +3,8 @@ const wholeCompactCurrencyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
   notation: "compact",
+  // Set explicitly: older engines otherwise print "$12.0" and "$300.0B".
+  minimumFractionDigits: 0,
   maximumFractionDigits: 1,
 });
 const compactCurrencyFormatter = new Intl.NumberFormat("en-US", {
