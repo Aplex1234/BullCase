@@ -19,14 +19,14 @@ export function CompanySearch({ search, variant }: { search: SecuritySearchContr
       <label className="visually-hidden" htmlFor="ticker-search">Ticker or company name</label>
       <form role="search" onSubmit={search.submit}>
         <div className="search-field">
-          {variant === "bar" && <Search size={18} aria-hidden="true" />}
+          <Search size={variant === "hero" ? 22 : 18} aria-hidden="true" />
           <input
             type="text"
             id="ticker-search"
             ref={input}
             enterKeyHint="search"
             spellCheck={false}
-            placeholder={variant === "hero" ? "a company…" : "Search another company"}
+            placeholder={variant === "hero" ? "Company or ticker" : "Search another company"}
             value={search.input}
             role="combobox"
             aria-autocomplete="list"
@@ -58,7 +58,6 @@ export function CompanySearch({ search, variant }: { search: SecuritySearchContr
               }
             }}
           />
-          {variant === "hero" && <span className="search-mark" aria-hidden="true">?</span>}
           {search.open && (search.options.length > 0 || search.input.trim()) && (
             <div id="security-search-results" className="search-results" role="listbox" aria-label="Security search suggestions">
               {search.results.length > 0 && (

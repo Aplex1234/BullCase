@@ -5,16 +5,14 @@ import { Button } from "./BullCasePrimitives";
 import Renew from "@carbon/icons-react/es/Renew.js";
 
 import type { Analysis, NewsItem } from "@/lib/types";
-import { PageIntro, Segmented } from "./PagePrimitives";
+import { SectionHeading, Segmented } from "./PagePrimitives";
 
-type NewsFilter = "all" | "direct" | "ticker" | "industry" | "filing";
+type NewsFilter = "direct" | "ticker" | "industry";
 
 const FILTERS: Array<{ key: NewsFilter; label: string }> = [
-  { key: "all", label: "All" },
   { key: "direct", label: "Company" },
   { key: "ticker", label: "Mentions" },
   { key: "industry", label: "Industry" },
-  { key: "filing", label: "SEC filings" },
 ];
 
 function formatPublished(value: string) {
@@ -29,42 +27,34 @@ function formatPublished(value: string) {
   }).format(timestamp);
 }
 
-function scopeLabel(scope: NewsItem["scope"]) {
-  if (scope === "filing") return "SEC filing";
-  return scope === "industry" ? "Industry" : "Company";
-}
-
-function relevanceOf(item: NewsItem): Exclude<NewsFilter, "all"> {
-  if (item.scope === "filing") return "filing";
+function relevanceOf(item: NewsItem): NewsFilter {
   if (item.scope === "industry") return "industry";
   return item.relevance === "ticker" ? "ticker" : "direct";
 }
 
+/** Filings have their own page, and central-bank notices say nothing about the company. */
+function isStory(item: NewsItem) {
+  return item.scope !== "filing" && !item.source.startsWith("Federal Reserve (");
+}
+
 function NewsRow({ item }: { item: NewsItem }) {
-  const policy = item.source.startsWith("Federal Reserve (");
-  const relevance = relevanceOf(item);
   return (
     <li>
-      <p className="news-meta">
-        <span>{policy ? "Policy" : relevance === "ticker" ? "Mention" : scopeLabel(item.scope)}</span>
-        {item.source}, <time dateTime={item.published_at}>{formatPublished(item.published_at)}</time>
-      </p>
       <h3><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a></h3>
-      {item.summary && <p className="news-summary">{item.summary}</p>}
+      <p className="news-meta">{item.source}, <time dateTime={item.published_at}>{formatPublished(item.published_at)}</time></p>
     </li>
   );
 }
 
 export function NewsView({ analysis, onRetry }: { analysis: Analysis; onRetry: () => void }) {
-  const [filter, setFilter] = useState<NewsFilter>("all");
   const { news } = analysis;
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map(({ key }) => [
-    key,
-    key === "all" ? news.items.length : news.items.filter((item) => relevanceOf(item) === key).length,
-  ])) as Record<NewsFilter, number>, [news.items]);
-  const items = filter === "all" ? news.items : news.items.filter((item) => relevanceOf(item) === filter);
+  const stories = useMemo(() => news.items.filter(isStory), [news.items]);
+  const filters = FILTERS.filter(({ key }) => stories.some((item) => relevanceOf(item) === key));
+  const [chosen, setChosen] = useState<NewsFilter>("direct");
+  const filter = filters.some(({ key }) => key === chosen) ? chosen : filters[0]?.key;
+  const items = stories.filter((item) => relevanceOf(item) === filter);
 
-  if (!news.items.length) {
+  if (!filter) {
     return (
       <div className="empty-state">
         <h2>No recent news</h2>
@@ -75,15 +65,12 @@ export function NewsView({ analysis, onRetry }: { analysis: Analysis; onRetry: (
   }
   return (
     <div className="page-stack">
-      <PageIntro title="News">Recent stories about {analysis.company.name} and its industry. Updated {formatPublished(news.fetched_at)}.</PageIntro>
-      <Segmented label="Filter news" value={filter} onChange={setFilter} options={FILTERS
-        .filter(({ key }) => counts[key] > 0)
-        .map(({ key, label }) => ({ key, label: `${label} ${counts[key]}` }))} />
-      <ul className="news-list" aria-live="polite">{items.map((item) => <NewsRow key={item.id} item={item} />)}</ul>
-      <div className="fine-print">
-        <p>From {news.providers.join(", ")}. Open the original before relying on a story.</p>
-        {news.warnings.map((warning) => <p key={warning}>{warning}</p>)}
-      </div>
+      <section aria-labelledby="news-title">
+        <SectionHeading id="news-title" title="Latest news">
+          {filters.length > 1 && <Segmented label="Filter news" value={filter} onChange={setChosen} options={filters} />}
+        </SectionHeading>
+        <ul className="news-list" aria-live="polite">{items.map((item) => <NewsRow key={item.id} item={item} />)}</ul>
+      </section>
     </div>
   );
 }

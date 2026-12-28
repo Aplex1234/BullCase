@@ -12,11 +12,10 @@ import { Button } from "./BullCasePrimitives";
 import { CompanyLogo } from "./CompanyLogo";
 import { EarningsHistoryChart } from "./EarningsHistoryChart";
 import { OverviewView } from "./OverviewView";
-import { DataRow, DeferredPanel, PageIntro, SectionHeading, TableScroll } from "./PagePrimitives";
-import { ValueRuler } from "./ValueRuler";
+import { DeferredPanel, SectionHeading, TableScroll } from "./PagePrimitives";
 
 const FinancialExplorer = lazy(() => import("./FinancialExplorer").then((module) => ({ default: module.FinancialExplorer })));
-const MultipleValuationView = lazy(() => import("./MultipleValuationView").then((module) => ({ default: module.MultipleValuationView })));
+const ValuationView = lazy(() => import("./ValuationView").then((module) => ({ default: module.ValuationView })));
 const NewsView = lazy(() => import("./NewsView").then((module) => ({ default: module.NewsView })));
 const AIResearchView = lazy(() => import("./AIResearchView").then((module) => ({ default: module.AIResearchView })));
 
@@ -51,7 +50,7 @@ export function ResearchPages({ page, analysis, onSelectCompany, onSelectPage, l
   sectionError: string | null;
   onRetrySection: (section: DeferredPage) => void;
 }) {
-  if (page === "overview") return <OverviewView analysis={analysis} onSelectPage={onSelectPage} onSelectCompany={onSelectCompany} />;
+  if (page === "overview") return <OverviewView analysis={analysis} onSelectPage={onSelectPage} />;
   const label = COMPANY_PAGES.find((item) => item.key === page)?.label.toLowerCase() ?? page;
   const panelState = analysisSectionPanelState(analysis, page, loadingSection, sectionError);
   if (panelState === "loading") return <DeferredPanel label={`Loading ${label}`} />;
@@ -64,102 +63,36 @@ export function ResearchPages({ page, analysis, onSelectCompany, onSelectPage, l
       </div>
     );
   }
-  if (page === "buyTarget") return <PriceRangeView analysis={analysis} />;
   if (page === "comps") return <CompsView analysis={analysis} onSelectCompany={onSelectCompany} />;
-  if (page === "earnings") return <EarningsView analysis={analysis} />;
   if (page === "filings") return <FilingsView analysis={analysis} />;
   if (page === "risks") return <RisksView analysis={analysis} onRetry={() => onRetrySection("risks")} />;
   return (
     <Suspense fallback={<DeferredPanel label={`Loading ${label}`} />}>
       {page === "financials" && <FinancialsView analysis={analysis} />}
-      {page === "valuation" && <MultipleValuationView analysis={analysis} />}
+      {page === "valuation" && <ValuationView analysis={analysis} />}
       {page === "news" && <NewsView analysis={analysis} onRetry={() => onRetrySection("news")} />}
-      {page === "research" && <AIResearchView key={analysis.company.ticker} ticker={analysis.company.ticker} companyName={analysis.company.name} />}
+      {page === "research" && <div className="page-stack"><AIResearchView key={analysis.company.ticker} ticker={analysis.company.ticker} companyName={analysis.company.name} /></div>}
     </Suspense>
   );
 }
 
 function FinancialsView({ analysis }: { analysis: Analysis }) {
-  const first = analysis.financials[0]?.fiscal_year;
-  const last = analysis.financials.at(-1)?.fiscal_year;
+  const { analyst_estimates: estimates } = analysis;
+  const hasEstimates = estimates.quarterly.length > 0 || estimates.annual.length > 0;
   return (
     <div className="page-stack">
-      <PageIntro title="Financials">
-        {first && last ? `Fiscal ${first} to ${last}, straight from SEC filings. ` : ""}Quarterly cash flow is shown per quarter, with Q4 worked out from the full year.
-      </PageIntro>
+      <h2 className="visually-hidden">Financials</h2>
       <FinancialExplorer annualPeriods={analysis.financials} quarterlyPeriods={analysis.quarterly_financials} />
-    </div>
-  );
-}
-
-function PriceRangeView({ analysis }: { analysis: Analysis }) {
-  const [discount, setDiscount] = useState(15);
-  const { headline, valuation } = analysis;
-  const price = analysis.quote.price;
-  const base = headline.base_value ?? headline.fair_value;
-  const entryPrice = base == null ? null : base * (1 - discount / 100);
-  const { assumptions, reverse_dcf: reverseDcf } = valuation;
-  const comparison = (value: number | null) => {
-    if (value == null || !Number.isFinite(value) || price <= 0) return "Not available";
-    const difference = value / price - 1;
-    if (Math.abs(difference) < 0.0005) return "Same as today\u2019s price";
-    return `${percent(Math.abs(difference))} ${difference > 0 ? "above" : "below"} today\u2019s price`;
-  };
-  const inputId = `entry-discount-${analysis.company.ticker}`;
-
-  if (base == null) {
-    return (
-      <div className="empty-state">
-        <h2>No price range for this company</h2>
-        <p>{valuation.methodology}</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="page-stack">
-      <PageIntro title="Price range">What the model thinks a share is worth if things go badly, as expected, or well. These are estimates, not targets.</PageIntro>
-      <section aria-label="Bear, base and bull values">
-        <ValueRuler price={price} bear={headline.bear_value} base={base} bull={headline.bull_value} />
-      </section>
-      <div className="two-column">
-        <section aria-labelledby="methods-title">
-          <SectionHeading id="methods-title" title="Four ways to value it" detail="Per share" />
-          <div className="data-list">
-            <DataRow label="Discounted cash flow" note="Future cash, in today’s money" value={money(valuation.methods.dcf)} />
-            <DataRow label="Peer multiples" note="Priced like similar companies" value={money(valuation.methods.comparable_companies)} />
-            <DataRow label="Growth adjusted" note="Earnings multiple scaled to growth" value={money(valuation.methods.growth_adjusted)} />
-            <DataRow label="Normalized multiple" note="Average earnings over time" value={money(valuation.methods.normalized_multiple)} />
-          </div>
-          <p className="fine-print">{valuation.methodology}</p>
-        </section>
-        <section aria-labelledby="entry-title" className="entry">
-          <SectionHeading id="entry-title" title="Your entry price" />
-          <p className="entry-result"><mark>{money(entryPrice)}</mark><small>{comparison(entryPrice)}</small></p>
-          <label htmlFor={inputId}>Buy at <b>{discount}%</b> below the base case</label>
-          <input id={inputId} type="range" min="0" max="50" step="1" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} />
-          <p className="fine-print">A bigger discount leaves more room for the model to be wrong. This number is yours, not a recommendation.</p>
-        </section>
-      </div>
-      <div className="two-column">
-        <section aria-labelledby="expectations-title">
-          <SectionHeading id="expectations-title" title="What the price assumes" />
-          <div className="data-list">
-            <DataRow label="Growth implied by today’s price" value={percent(reverseDcf.implied_revenue_growth)} />
-            <DataRow label="Growth used in the model" value={percent(assumptions.revenue_growth)} />
-          </div>
-          <p className="fine-print">{reverseDcf.interpretation}</p>
-        </section>
-        <section aria-labelledby="inputs-title">
-          <SectionHeading id="inputs-title" title="Model inputs" />
-          <div className="data-list">
-            <DataRow label="Forecast period" value={`${assumptions.forecast_years} years`} />
-            <DataRow label="Free cash flow margin" value={percent(assumptions.fcf_margin)} />
-            <DataRow label="Discount rate" value={percent(assumptions.wacc)} />
-            <DataRow label="Growth after the forecast" value={percent(assumptions.terminal_growth)} />
+      <EarningsHistoryChart annual={analysis.financials} quarterly={analysis.quarterly_financials} />
+      {hasEstimates && (
+        <section aria-labelledby="estimates-title">
+          <SectionHeading id="estimates-title" title="What analysts expect" />
+          <div className="two-column">
+            <EstimateTable title="Next quarters" rows={estimates.quarterly} />
+            <EstimateTable title="Next years" rows={estimates.annual} />
           </div>
         </section>
-      </div>
+      )}
     </div>
   );
 }
@@ -175,12 +108,8 @@ const PEER_METRICS: PeerMetric[] = [
   { label: "Market cap", value: (company) => company.market_cap, format: compactMoney },
   { label: "P/E", value: (company) => company.pe, format: multiple },
   { label: "Price / FCF", value: (company) => company.price_fcf, format: multiple },
-  { label: "Price / book", value: (company) => company.price_to_book, format: multiple },
   { label: "Revenue growth", value: (company) => company.revenue_growth, format: (value) => signedPercent(value, 1), toned: true },
-  { label: "Earnings growth", value: (company) => company.net_income_growth, format: (value) => signedPercent(value, 1), toned: true },
-  { label: "Gross margin", value: (company) => company.gross_margin, format: percent },
   { label: "Operating margin", value: (company) => company.operating_margin, format: percent },
-  { label: "ROIC", value: (company) => company.roic, format: percent },
 ];
 
 function median(values: Array<number | null>) {
@@ -231,11 +160,10 @@ function CompsView({ analysis, onSelectCompany }: { analysis: Analysis; onSelect
   const premium = peerPe && target.pe && target.pe > 0 ? target.pe / peerPe - 1 : null;
   return (
     <div className="page-stack">
-      <PageIntro title="Peers">
-        {premium == null
-          ? `How ${company.name} compares with ${comps.length} similar companies.`
-          : `${company.ticker} trades at ${multiple(target.pe)} earnings. The median peer trades at ${multiple(peerPe)}, so you pay ${percent(Math.abs(premium), 0)} ${premium >= 0 ? "more" : "less"} per dollar of profit.`}
-      </PageIntro>
+      <section aria-labelledby="peers-title">
+      <SectionHeading id="peers-title" title={premium == null
+        ? "Closest peers"
+        : `${company.ticker} costs ${percent(Math.abs(premium), 0)} ${premium >= 0 ? "more" : "less"} per dollar of profit than its peers`} />
       <TableScroll label="Peer comparison table">
         <table className="data-table peer-table">
           <thead><tr><th scope="col">Company</th>{PEER_METRICS.map((metric) => <th scope="col" key={metric.label}>{metric.label}</th>)}</tr></thead>
@@ -266,64 +194,12 @@ function CompsView({ analysis, onSelectCompany }: { analysis: Analysis; onSelect
           </tfoot>
         </table>
       </TableScroll>
-      <section aria-labelledby="why-title">
-        <SectionHeading id="why-title" title="Why these companies" detail={`${analysis.peer_selection.candidates_considered} considered`} />
-        <ul className="reason-list">
-          {comps.map((peer) => (
-            <li key={peer.ticker}>
-              <h3>{peer.name}</h3>
-              <p>{peer.selection_reason}</p>
-              <small>
-                <a href={peer.selection_source_url} target="_blank" rel="noreferrer">{peer.selection_source}</a>
-                {peer.selection_evidence?.map((evidence) => (
-                  <a key={`${evidence.accession}:${evidence.competitor}`} href={evidence.sourceUrl} target="_blank" rel="noreferrer">{evidence.reporter} filing, {filingDateLabel(evidence.filingDate)}</a>
-                ))}
-              </small>
-            </li>
-          ))}
+      <details className="reasons">
+        <summary>Why these companies</summary>
+        <ul>
+          {comps.map((peer) => <li key={peer.ticker}><b>{peer.name}</b> {peer.selection_reason.replace(/^Selected because /, "")}</li>)}
         </ul>
-      </section>
-    </div>
-  );
-}
-
-function EarningsView({ analysis }: { analysis: Analysis }) {
-  const { metrics, analyst_estimates: estimates } = analysis;
-  const latest = analysis.financials.at(-1);
-  const hasEstimates = estimates.quarterly.length > 0 || estimates.annual.length > 0;
-  const quality = analysis.score.categories.earnings_quality;
-  return (
-    <div className="page-stack">
-      <PageIntro title="Earnings">
-        {metrics.earnings_positive_years != null && metrics.history_years
-          ? `Profitable in ${metrics.earnings_positive_years} of the last ${metrics.history_years} years.`
-          : undefined}
-      </PageIntro>
-      <div className="overview-grid">
-        <EarningsHistoryChart annual={analysis.financials} quarterly={analysis.quarterly_financials} />
-        <section aria-labelledby="earnings-change-title">
-          <SectionHeading id="earnings-change-title" title="Versus the year before" detail={latest ? `Fiscal ${latest.fiscal_year}` : undefined} />
-          <div className="data-list">
-            <DataRow label="Revenue" value={signedPercent(metrics.revenue_growth_yoy, 1)} tone={changeTone(metrics.revenue_growth_yoy)} />
-            <DataRow label="Earnings per share" value={signedPercent(metrics.eps_growth_yoy, 1)} tone={changeTone(metrics.eps_growth_yoy)} />
-            <DataRow label="Free cash flow" value={signedPercent(metrics.fcf_growth_yoy, 1)} tone={changeTone(metrics.fcf_growth_yoy)} />
-            <DataRow label="Profit that turned into cash" note="Free cash flow / net income" value={percent(metrics.fcf_conversion, 0)} />
-            <DataRow label="Swing in operating margin" note="Lower is steadier" value={percent(metrics.operating_margin_volatility)} />
-            <DataRow label="Earnings quality score" value={quality == null ? "N/A" : `${Math.round(quality)} of 100`} />
-          </div>
-        </section>
-      </div>
-      <section aria-labelledby="estimates-title">
-        <SectionHeading id="estimates-title" title="What analysts expect" />
-        {hasEstimates ? (
-          <>
-            <div className="two-column">
-              <EstimateTable title="Next quarters" rows={estimates.quarterly} />
-              <EstimateTable title="Next years" rows={estimates.annual} />
-            </div>
-            <p className="fine-print">{estimates.disclosure} <a href={estimates.source_url} target="_blank" rel="noreferrer">{estimates.provider}</a></p>
-          </>
-        ) : <p className="quiet-message">Analyst estimates aren&rsquo;t available right now. <a href={estimates.source_url} target="_blank" rel="noreferrer">Look them up on Nasdaq</a>.</p>}
+      </details>
       </section>
     </div>
   );
@@ -367,35 +243,30 @@ const FORM_NAMES: Record<string, string> = {
   "6-K": "Update (foreign company)",
 };
 
-function fiscalPeriodForFiling(analysis: Analysis, filing: Analysis["filings"][number]) {
-  const period = [...analysis.financials, ...analysis.quarterly_financials]
-    .find((candidate) => filing.report_date && candidate.period_end === filing.report_date);
-  if (!period || filing.form === "8-K") return "";
-  return period.fiscal_quarter ? `Q${period.fiscal_quarter} FY ${period.fiscal_year}` : `FY ${period.fiscal_year}`;
-}
-
 function FilingsView({ analysis }: { analysis: Analysis }) {
-  const [announcements, setAnnouncements] = useState(true);
+  const [announcements, setAnnouncements] = useState(false);
   const filings = analysis.filings.filter((filing) => announcements || (filing.form !== "8-K" && filing.form !== "6-K"));
   if (!analysis.filings.length) return <div className="empty-state"><h2>No recent filings</h2><p>The SEC didn&rsquo;t return any filings for this company.</p></div>;
   return (
     <div className="page-stack">
-      <PageIntro title="SEC filings">The original documents behind every number here.</PageIntro>
-      <label className="check"><input type="checkbox" checked={announcements} onChange={(event) => setAnnouncements(event.target.checked)} />Include company announcements</label>
+      <section aria-labelledby="filings-title">
+      <SectionHeading id="filings-title" title="SEC filings">
+        <label className="check"><input type="checkbox" checked={announcements} onChange={(event) => setAnnouncements(event.target.checked)} />Include company announcements</label>
+      </SectionHeading>
       <TableScroll label="SEC filings table">
         <table className="data-table filings-table">
-          <thead><tr><th scope="col">Document</th><th scope="col">Form</th><th scope="col">Fiscal period</th><th scope="col">Period ending</th><th scope="col">Filed</th></tr></thead>
+          <thead><tr><th scope="col">Document</th><th scope="col">Form</th><th scope="col">Period ending</th><th scope="col">Filed</th></tr></thead>
           <tbody>{filings.map((filing) => (
             <tr key={filing.accession_number}>
               <th scope="row"><a href={filing.source_url} target="_blank" rel="noreferrer">{FORM_NAMES[filing.form] ?? filing.form}<Launch size={14} aria-hidden="true" /></a></th>
               <td>{filing.form}</td>
-              <td>{fiscalPeriodForFiling(analysis, filing)}</td>
               <td>{filingDateLabel(filing.report_date)}</td>
               <td>{filingDateLabel(filing.filing_date)}</td>
             </tr>
           ))}</tbody>
         </table>
       </TableScroll>
+      </section>
     </div>
   );
 }
@@ -421,10 +292,8 @@ function RisksView({ analysis, onRetry }: { analysis: Analysis; onRetry: () => v
   }
   return (
     <div className="page-stack">
-      <PageIntro title="Risks">
-        What {analysis.company.name} told investors could go wrong, from its {filing.form ?? "annual"} filed {filingDateLabel(filing.filing_date ?? null)}. The company doesn&rsquo;t rank them.
-      </PageIntro>
-      {filing.source_url && <p className="source-line"><a href={filing.source_url} target="_blank" rel="noreferrer">Read {filing.item ?? "the risk factors"} on SEC.gov</a></p>}
+      <section aria-labelledby="risks-title">
+      <SectionHeading id="risks-title" title="What could go wrong" detail={<>From the {filing.source_url ? <a href={filing.source_url} target="_blank" rel="noreferrer">latest annual report</a> : "latest annual report"}</>} />
       <ul className="risk-list">
         {risks.map((risk) => (
           <li key={risk.theme ?? risk.title}>
@@ -436,6 +305,7 @@ function RisksView({ analysis, onRetry }: { analysis: Analysis; onRetry: () => v
           </li>
         ))}
       </ul>
+      </section>
     </div>
   );
 }

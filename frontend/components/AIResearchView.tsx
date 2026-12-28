@@ -117,11 +117,11 @@ export function AIResearchView({ ticker, companyName = ticker }: { ticker: strin
     {sources.some(safeSource) && <p className="message-sources">{sources.filter(safeSource).map(source => <a key={source.id} href={source.url} target="_blank" rel="noreferrer">{source.id}: {source.title}</a>)}</p>}
   </article>;
 
-  return <div className="ask">
+  return <section className="ask">
     <div className="section-heading"><h2>Ask about {displayName}</h2>{messages.length > 0 && <Button quiet renderIcon={Add} onClick={reset}>New chat</Button>}</div>
     <div className="ask-log" ref={log} role="log" aria-label="Research conversation" aria-live="polite" aria-busy={busy}>
       {!messages.length && !busy && <div className="ask-empty">
-        <p>Answers use only this company&rsquo;s SEC financials and disclosed risks, with links back to the filings.{!ready && " You\u2019ll need your own API key from OpenRouter, Groq or Google."}</p>
+        <p>Answers come only from its SEC filings, with links.{!ready && " Needs your own API key from OpenRouter, Groq or Google."}</p>
         <ul>{prompts.map(prompt => <li key={prompt.label}><button type="button" onClick={() => { setQuestion(prompt.question); setError(""); composer.current?.focus(); }}>{prompt.question}</button></li>)}</ul>
       </div>}
       {messages.map((message, index) => message.role === "user"
@@ -153,5 +153,5 @@ export function AIResearchView({ ticker, companyName = ticker }: { ticker: strin
         <div className="button-row"><button className="button" type="submit">Save</button>{keys[draftProvider] && <Button quiet onClick={removeKey}>Remove key</Button>}</div>
       </form>
     </dialog>
-  </div>;
+  </section>;
 }

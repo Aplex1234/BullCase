@@ -29,6 +29,7 @@ const TERMINAL_SOURCE_FILES = [
   "../../frontend/components/CompanyWorkspace.tsx",
   "../../frontend/components/HomeView.tsx",
   "../../frontend/components/OverviewView.tsx",
+  "../../frontend/components/ValuationView.tsx",
   "../../frontend/lib/routes.ts",
   "../../frontend/hooks/useCompanyAnalysis.ts",
   "../../frontend/hooks/useSecuritySearch.ts",
@@ -92,10 +93,10 @@ async function render() {
 }
 
 
-test("labels AI Research and separates filing date concepts", async () => {
+test("labels Ask AI and separates filing date concepts", async () => {
   const component = await readTerminalSources();
-  assert.match(component, /label: "AI Research"/);
-  for (const heading of ["Form", "Fiscal period", "Period ending", "Filed"]) {
+  assert.match(component, /label: "Ask AI"/);
+  for (const heading of ["Form", "Period ending", "Filed"]) {
     assert.match(component, new RegExp(`>${heading}<`), heading);
   }
 });
@@ -110,7 +111,7 @@ test("server-renders the BullCase terminal", async () => {
   assert.match(html, /<title>BullCase \| Company research, straight from the filings<\/title>/i);
   assert.match(html, /BullCase/);
   assert.match(html, /Ticker or company/);
-  assert.match(html, /Research software\. Not investment advice\./);
+  assert.match(html, /Not investment advice\./);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
 });
 
@@ -137,15 +138,9 @@ test("AI provider keys are stored only when the user asks", async () => {
   assert.match(view, /useState\(false\);[\s\S]*?setRemember|\[remember, setRemember\] = useState\(false\)/);
 });
 
-test("dates the quote and lets users dismiss source warnings", async () => {
-  const workspace = await readFile(new URL("../../frontend/components/CompanyWorkspace.tsx", import.meta.url), "utf8");
-  const notification = await readFile(new URL("../../frontend/components/BullCasePrimitives.tsx", import.meta.url), "utf8");
+test("dates the delayed quote", async () => {
   const companyHeader = await readFile(new URL("../../frontend/components/CompanyHeader.tsx", import.meta.url), "utf8");
-  assert.match(companyHeader, /As of \{formatFreshnessTime\(quote\.as_of\)\}/);
-  assert.match(companyHeader, /href=\{quote\.source_url\}/);
-  assert.match(notification, /aria-label=\{`Dismiss \$\{title\.toLowerCase\(\)\}`\}/);
-  assert.match(workspace, /dismissedWarnings\.has\(warning\)/);
-  assert.match(workspace, /onClose=\{\(\) => dismissSourceWarning\(warning\)\}/);
+  assert.match(companyHeader, /Delayed, \{formatFreshnessTime\(quote\.as_of\)\}/);
 });
 
 test("keeps weak peers out of the comparison", async () => {
@@ -407,21 +402,19 @@ test("keeps excluded Overview sections explicitly unavailable", () => {
 
 test("presents the price range as a model estimate", async () => {
   const component = await readTerminalSources();
-  assert.match(component, /page === "buyTarget"\) return <PriceRangeView/);
-  assert.match(component, /key: "buyTarget", slug: "price-range"/);
+  assert.match(component, /"price-range": "valuation", earnings: "financials"/);
   assert.match(component, /estimates, not targets/);
   assert.match(component, /type="range"/);
-  assert.match(component, /not a\s+recommendation/);
 });
 
-test("contains wide tables and compares quarters both ways", async () => {
+test("contains wide tables and compares each period with the year before", async () => {
   const explorer = await readFile(new URL("../../frontend/components/FinancialExplorer.tsx", import.meta.url), "utf8");
   const css = await readFile(new URL("../../frontend/app/bullcase.css", import.meta.url), "utf8");
   assert.match(explorer, /<TableScroll/);
   assert.match(css, /\.table-scroll\s*\{[^}]*overflow-x:\s*auto/);
   assert.match(explorer, /"YoY"/);
   assert.match(explorer, /"QoQ"/);
-  assert.match(explorer, /N\/M/);
+  assert.match(explorer, /frequency === "quarterly" \? 4 : 1/);
 });
 
 test("plots quarterly YoY and QoQ growth on a separate percentage scale", () => {
@@ -577,4 +570,12 @@ test("coordinates shared refreshes and gradually warms popular companies", async
   assert.match(cache, /acquireCacheRefreshLease/);
   assert.match(worker, /warmPopularCompanies/);
   assert.match(api, /prefetchAnalysis/);
+});
+
+test("keeps a finished valuation when a section arrives without peers", () => {
+  const base = { provenance: { warnings: [] }, financials: [], quarterly_financials: [], loaded_sections: ["overview"], data_scope: "partial" };
+  const current = { ...base, headline: { base_value: 37 }, score: { total: 60 }, valuation: { methods: {} } };
+  const next = { ...base, headline: { base_value: 28 }, score: { total: 50 }, valuation: { methods: {}, peers_pending: true } };
+  assert.equal(mergeAnalysisSection(current, next, "news").headline.base_value, 37);
+  assert.equal(mergeAnalysisSection(next, current, "news").headline.base_value, 37);
 });

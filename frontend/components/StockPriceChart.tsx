@@ -196,7 +196,6 @@ export function StockPriceChart({ ticker }: { ticker: string }) {
                 <span><i style={{ background: "var(--ink-3)" }} />Pre-market / after-hours</span>
               </div>
             ) : <span>High {money(high)}, low {money(low)}</span>}
-            <a href={history.source_url} target="_blank" rel="noreferrer">Price source</a>
           </div>
         </>
       )}

@@ -5,14 +5,15 @@ export const COMPANY_PAGES: Array<{ key: AnalysisSection; slug: string; label: s
   { key: "overview", slug: "", label: "Overview" },
   { key: "financials", slug: "financials", label: "Financials" },
   { key: "valuation", slug: "valuation", label: "Valuation" },
-  { key: "buyTarget", slug: "price-range", label: "Price range" },
   { key: "comps", slug: "peers", label: "Peers" },
-  { key: "earnings", slug: "earnings", label: "Earnings" },
   { key: "news", slug: "news", label: "News" },
   { key: "filings", slug: "filings", label: "Filings" },
   { key: "risks", slug: "risks", label: "Risks" },
-  { key: "research", slug: "ask", label: "AI Research" },
+  { key: "research", slug: "ask", label: "Ask AI" },
 ];
+
+/** Pages that were folded into another one. Old links still land in the right place. */
+const MOVED: Record<string, AnalysisSection> = { "price-range": "valuation", earnings: "financials" };
 
 export type AppRoute = { ticker: string | null; page: AnalysisSection };
 
@@ -33,5 +34,5 @@ export function parseRoute(pathname: string): AppRoute {
     return { ticker: null, page: "overview" };
   }
   if (!TICKER_PATTERN.test(ticker)) return { ticker: null, page: "overview" };
-  return { ticker, page: COMPANY_PAGES.find((item) => item.slug === slug)?.key ?? "overview" };
+  return { ticker, page: COMPANY_PAGES.find((item) => item.slug === slug)?.key ?? MOVED[slug] ?? "overview" };
 }

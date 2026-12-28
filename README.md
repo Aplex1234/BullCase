@@ -25,18 +25,16 @@ It is saved in `sites-app/.env`, which git ignores, and sent only to sec.gov. Re
 
 ### Ask questions with AI (optional)
 
-The AI Research page answers questions using only the company's SEC data. Add your own OpenRouter, Groq or Google AI Studio key on that page. No LLM is used for scores or valuations.
+The Ask AI page answers questions using only the company's SEC data. Add your own OpenRouter, Groq or Google AI Studio key on that page. No LLM is used for scores or valuations.
 
 ## What's on each page
 
 | Page | What it shows |
 | --- | --- |
 | Overview | Fair value against today's price, share price chart, key numbers, growth and the BullCase score |
-| Financials | Income statement, margins, cash flow and balance sheet, annual or quarterly |
-| Valuation | An earnings-multiple model with your own bear, base and bull assumptions |
-| Price range | The blended fair value, its four methods and an entry price at a discount you pick |
+| Financials | Income statement, margins, cash flow and balance sheet, annual or quarterly, plus earnings per share and analyst estimates when Nasdaq provides them |
+| Valuation | The blended fair value and its four methods, an entry price at a discount you pick, and a calculator for your own assumptions |
 | Peers | Close competitors side by side, and why each was chosen |
-| Earnings | Earnings per share history and analyst estimates when Nasdaq provides them |
 | News, Filings, Risks | Recent stories, original SEC documents and the risk factors the company disclosed |
 
 Your watchlist, theme and valuation assumptions are saved in your browser.

@@ -50,15 +50,12 @@ function formatGrowthChartValue(value: number | string, unit: "money" | "percent
   return unit === "percent" ? `${numeric.toFixed(1)} pts` : `${numeric.toFixed(1)}%`;
 }
 
-function changeBadge(current: number | null, previous: number | null, unit: "money" | "percent", label: "YoY" | "QoQ") {
+function changeBadge(current: number | null, previous: number | null, unit: "money" | "percent") {
   const value = financialGrowthValue(current, previous, unit);
-  if (value == null) return { label, value: "N/M", tone: "flat" } as const;
-  const formatted = unit === "percent"
-    ? signedPercent(value / 100, 1).replace("%", " pts")
-    : signedPercent(value / 100, 1);
+  if (value == null) return null;
+  const formatted = signedPercent(value / 100, 1);
   return {
-    label,
-    value: formatted,
+    value: unit === "percent" ? formatted.replace("%", " pts") : formatted,
     tone: value > 0 ? "up" : value < 0 ? "down" : "flat",
   } as const;
 }
@@ -153,7 +150,7 @@ export function FinancialExplorer({
                   tickMargin={10}
                 />
                 <YAxis
-                  tickFormatter={(value) => chartIsGrowth ? formatGrowthChartValue(value, group.unit) : formatChartValue(value, group.unit, scale.unit).replace(".0", "")}
+                  tickFormatter={(value) => chartIsGrowth ? formatGrowthChartValue(value, group.unit) : formatChartValue(value, group.unit, scale.unit).replace(/^\$0\.0.*$/, "$$0").replace(".0", "")}
                   tickLine={false}
                   axisLine={false}
                   tickMargin={8}
@@ -195,8 +192,8 @@ export function FinancialExplorer({
             </ResponsiveContainer>
           </div>
 
-          <TableScroll label={`${group.label} table`}>
-            <table className="data-table">
+          <TableScroll label={`${group.label} table, with the change from the year before`}>
+            <table className="data-table statement-table">
               <thead>
                 <tr>
                   <th>{frequency === "quarterly" ? "Fiscal quarter" : "Fiscal year"}</th>
@@ -209,20 +206,12 @@ export function FinancialExplorer({
                     <th>{financialPeriodLabel(period)}</th>
                     {availableSeries.map((series) => {
                       const value = financialMetricValue(period, series.key);
-                      const yoyPeriod = periods[index - (frequency === "quarterly" ? 4 : 1)];
-                      const priorQuarter = periods[index - 1];
-                      const yoy = yoyPeriod ? changeBadge(value, financialMetricValue(yoyPeriod, series.key), group.unit, "YoY") : null;
-                      const qoq = frequency === "quarterly" ? changeBadge(value, priorQuarter ? financialMetricValue(priorQuarter, series.key) : null, group.unit, "QoQ") : null;
+                      const yearBefore = periods[index - (frequency === "quarterly" ? 4 : 1)];
+                      const change = yearBefore ? changeBadge(value, financialMetricValue(yearBefore, series.key), group.unit) : null;
                       return (
                         <td key={series.key}>
-                          <span>{formatRawValue(value, group.unit)}</span>
-                          {(yoy || qoq) && (
-                            <span className="cell-changes">
-                              {[yoy, qoq].filter((change) => change != null).map((change) => change && (
-                                <small key={change.label} className={`change ${change.tone}`}>{change.value} {change.label}</small>
-                              ))}
-                            </span>
-                          )}
+                          {formatRawValue(value, group.unit)}
+                          <small className={change ? `change ${change.tone}` : undefined}>{change?.value}</small>
                         </td>
                       );
                     })}

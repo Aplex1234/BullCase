@@ -26,7 +26,7 @@ export function EarningsHistoryChart({ annual, quarterly }: { annual: FinancialP
       </SectionHeading>
       {data.length ? (
         <div role="img" aria-label={`Diluted earnings per share: ${data.map((point) => `${point.label} ${money(point.eps)}`).join(", ")}`}>
-          <ResponsiveContainer width="100%" height={300}>
+          <ResponsiveContainer width="100%" height={260}>
             <ComposedChart data={data} margin={{ top: 12, right: 0, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="var(--grid)" vertical={false} />
               <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--line-strong)" }} minTickGap={16} />
@@ -34,7 +34,7 @@ export function EarningsHistoryChart({ annual, quarterly }: { annual: FinancialP
               <ReferenceLine y={0} stroke="var(--line-strong)" />
               <Tooltip cursor={{ fill: "var(--hover)" }} contentStyle={CHART_TOOLTIP} formatter={(value) => [money(Number(value)), "Diluted EPS"]} />
               <Bar dataKey="eps" radius={[3, 3, 0, 0]} maxBarSize={44} isAnimationActive={false}>
-                {data.map((point) => <Cell key={point.label} fill={point.eps < 0 ? "var(--down)" : "var(--chart-1)"} />)}
+                {data.map((point) => <Cell key={point.label} fill={point.eps < 0 ? "var(--down)" : "var(--brand)"} />)}
               </Bar>
             </ComposedChart>
           </ResponsiveContainer>

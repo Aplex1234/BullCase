@@ -1,18 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import Renew from "@carbon/icons-react/es/Renew.js";
 
 import { useCompanyAnalysis } from "@/hooks/useCompanyAnalysis";
 import type { Analysis, AnalysisSection, SecuritySearchResult } from "@/lib/types";
 import type { WatchlistController } from "../hooks/useWatchlist";
 import { COMPANY_PAGES, companyPath } from "../lib/routes";
-import { Button, InlineNotification, SkeletonText } from "./BullCasePrimitives";
+import { Button, SkeletonText } from "./BullCasePrimitives";
 import { CompanyHeader } from "./CompanyHeader";
 import { ResearchPages } from "./ResearchPages";
-
-/** The Risks, Earnings, Overview and Price range pages explain these themselves, so they are not repeated as notes. */
-const SHOWN_IN_PLACE = /SEC_USER_AGENT|^valuation unavailable|analyst estimates are currently unavailable/i;
 
 export function CompanyWorkspace({
   ticker,
@@ -33,11 +30,7 @@ export function CompanyWorkspace({
   onSelectCompany: (ticker: string) => void;
   onGmeEasterEgg: () => void;
 }) {
-  const [dismissedWarnings, setDismissedWarnings] = useState<Set<string>>(() => new Set());
   const company = useCompanyAnalysis({ ticker, activePage: page, initialAnalysis, rememberSecurity });
-  const dismissSourceWarning = useCallback((warning: string) => {
-    setDismissedWarnings((current) => new Set(current).add(warning));
-  }, []);
   const companyName = company.analysis?.company.name;
   const pageLabel = COMPANY_PAGES.find((item) => item.key === page)?.label;
 
@@ -52,7 +45,6 @@ export function CompanyWorkspace({
     return <ErrorState ticker={ticker} error={company.error ?? "No data was returned."} retry={company.retryOverview} />;
   }
 
-  const warnings = company.analysis.provenance.warnings.filter((warning) => !dismissedWarnings.has(warning) && !SHOWN_IN_PLACE.test(warning));
   return (
     <>
       <CompanyHeader
@@ -74,19 +66,6 @@ export function CompanyWorkspace({
           sectionError={company.sectionErrors[page] ?? null}
           onRetrySection={company.retrySection}
         />
-        {warnings.length > 0 && (
-          <section className="source-notes" aria-label="Source notes">
-            {warnings.map((warning) => (
-              <InlineNotification
-                key={warning}
-                kind="warning"
-                title="Source note"
-                subtitle={warning}
-                onClose={() => dismissSourceWarning(warning)}
-              />
-            ))}
-          </section>
-        )}
       </div>
     </>
   );
@@ -97,6 +76,13 @@ function SectionTabs({ ticker, activePage, onSelectPage }: {
   activePage: AnalysisSection;
   onSelectPage: (page: AnalysisSection) => void;
 }) {
+  const current = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const tab = current.current;
+    const strip = tab?.parentElement;
+    if (tab && strip) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+  }, [activePage]);
+
   return (
     <nav className="section-tabs" aria-label="Research sections">
       <div className="wrap section-tabs-scroll">
@@ -104,12 +90,12 @@ function SectionTabs({ ticker, activePage, onSelectPage }: {
           <a
             key={item.key}
             href={companyPath(ticker, item.key)}
+            ref={activePage === item.key ? current : undefined}
             aria-current={activePage === item.key ? "page" : undefined}
             onClick={(event) => {
               if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
               event.preventDefault();
               onSelectPage(item.key);
-              event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
             }}
           >
             {item.label}

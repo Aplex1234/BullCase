@@ -77,8 +77,8 @@ export function ResearchTerminal({
         )}
       </main>
       <footer className="site-foot">
-        <p>Research software. Not investment advice.</p>
-        <p>Figures come from SEC filings and delayed market data. <a href="/privacy">Privacy</a></p>
+        <p>Not investment advice. Market data is delayed.</p>
+        <a href="/privacy">Privacy</a>
       </footer>
     </div>
   );

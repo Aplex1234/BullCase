@@ -29,7 +29,7 @@ export function FinancialChart({ periods }: { periods: FinancialPeriod[] }) {
         <ComposedChart data={data} margin={{ top: 16, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid stroke="var(--grid)" vertical={false} />
           <XAxis dataKey="year" tickLine={false} axisLine={{ stroke: "var(--line-strong)" }} />
-          <YAxis tickFormatter={(val) => formatScaledMoney(val, scale.unit).replace(".0", "")} tickLine={false} axisLine={false} width={68} />
+          <YAxis tickFormatter={(val) => formatScaledMoney(val, scale.unit).replace(/^\$0\.0.*$/, "$$0").replace(".0", "")} tickLine={false} axisLine={false} width={68} />
           <Tooltip
             contentStyle={CHART_TOOLTIP}
             cursor={{ fill: "var(--hover)" }}
@@ -37,7 +37,7 @@ export function FinancialChart({ periods }: { periods: FinancialPeriod[] }) {
           />
           <Legend iconType="square" />
           <Bar dataKey="revenue" name="Revenue" fill="var(--bar)" radius={[3, 3, 0, 0]} maxBarSize={44} isAnimationActive={false} />
-          {has("freeCashFlow") && <Line type="monotone" dataKey="freeCashFlow" name="Free cash flow" stroke="var(--chart-3)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />}
+          {has("freeCashFlow") && <Line type="monotone" dataKey="freeCashFlow" name="Free cash flow" stroke="var(--chart-2)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />}
           {has("operatingIncome") && <Line type="monotone" dataKey="operatingIncome" name="Operating income" stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />}
         </ComposedChart>
       </ResponsiveContainer>

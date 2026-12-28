@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 
 export function SectionHeading({ id, title, detail, action, children }: {
   id?: string;
-  title: string;
-  detail?: string;
+  title: ReactNode;
+  detail?: ReactNode;
   action?: { label: string; onClick: () => void };
   children?: ReactNode;
 }) {
@@ -16,10 +16,6 @@ export function SectionHeading({ id, title, detail, action, children }: {
       {children}
     </div>
   );
-}
-
-export function PageIntro({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="page-intro"><h2>{title}</h2>{children && <p>{children}</p>}</div>;
 }
 
 export function DataRow({ label, note, value, tone }: { label: string; note?: string; value: string; tone?: "up" | "down" | "flat" }) {

@@ -4,7 +4,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 
 import type { SecuritySearchController } from "@/hooks/useSecuritySearch";
 import { fetchMarketOverview } from "@/lib/api";
-import { changeTone, compactMoney, money, signedPercent } from "@/lib/format";
+import { changeTone, money, signedPercent } from "@/lib/format";
 import type { MarketIndex, MarketMover, MarketOverview } from "@/lib/types";
 import type { WatchlistController } from "../hooks/useWatchlist";
 import { companyPath } from "../lib/routes";
@@ -14,11 +14,11 @@ import { Sparkline } from "./Sparkline";
 
 const STARTERS = [
   { ticker: "AAPL", name: "Apple" },
-  { ticker: "NVDA", name: "Nvidia" },
+  { ticker: "MSFT", name: "Microsoft" },
   { ticker: "COST", name: "Costco" },
   { ticker: "KO", name: "Coca-Cola" },
-  { ticker: "JPM", name: "JPMorgan" },
-  { ticker: "TSLA", name: "Tesla" },
+  { ticker: "NFLX", name: "Netflix" },
+  { ticker: "GOOGL", name: "Google" },
 ];
 
 const MOVER_LISTS = [
@@ -49,19 +49,16 @@ export function HomeView({ search, watchlist, onSelectCompany }: {
     ? { label: "Your watchlist", companies: watchlist.companies.slice(0, 8) }
     : search.uniqueRecent.length
       ? { label: "Pick up where you left off", companies: search.uniqueRecent }
-      : { label: "Or start with one of these", companies: STARTERS };
+      : { label: "Popular companies", companies: STARTERS };
 
   return (
     <>
       <section className="hero">
         <div className="wrap">
-          <h1 id="hero-title">What&rsquo;s the bull case for</h1>
+          <h1 id="hero-title">What&rsquo;s the bull case?</h1>
           <CompanySearch search={search} variant="hero" />
-          <p className="hero-note">
-            Type any US-listed company. You get ten years of financials, a fair-value range you can argue with, its closest peers, and the risks it disclosed.
-          </p>
           <div className="starter-row">
-            <h2>{saved.label}</h2>
+            <h2 className="visually-hidden">{saved.label}</h2>
             <ul>
               {saved.companies.map((company) => (
                 <li key={company.ticker}>
@@ -74,26 +71,26 @@ export function HomeView({ search, watchlist, onSelectCompany }: {
             </ul>
           </div>
         </div>
+        <HeroChart index={market?.indices.find((item) => item.symbol === "^GSPC")} />
       </section>
 
       <section className="wrap market" aria-labelledby="market-title">
         <div className="section-heading">
           <h2 id="market-title">Today&rsquo;s market</h2>
-          {market && <p>{market.provider}, delayed. Updated {new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(market.as_of))}</p>}
         </div>
         {!market && marketError && <p className="quiet-message">Market data isn&rsquo;t loading right now. Company search still works.</p>}
         {!market && !marketError && <div className="market-loading" role="status" aria-label="Loading market data" />}
         {market && (
           <>
             <ul className="index-strip">
-              {market.indices.map((index) => <IndexTile key={index.symbol} index={index} />)}
+              {market.indices.filter((index) => index.symbol !== "^GSPC").map((index) => <IndexTile key={index.symbol} index={index} />)}
             </ul>
             <div className="mover-grid">
               {MOVER_LISTS.map((list) => market.movers[list.key].length > 0 && (
                 <section key={list.key} aria-labelledby={`movers-${list.key}`}>
                   <h3 id={`movers-${list.key}`}>{list.label}</h3>
                   <ul>
-                    {market.movers[list.key].map((mover) => <MoverRow key={mover.ticker} mover={mover} onSelect={onSelectCompany} />)}
+                    {market.movers[list.key].slice(0, 5).map((mover) => <MoverRow key={mover.ticker} mover={mover} onSelect={onSelectCompany} />)}
                   </ul>
                 </section>
               ))}
@@ -102,6 +99,25 @@ export function HomeView({ search, watchlist, onSelectCompany }: {
         )}
       </section>
     </>
+  );
+}
+
+/** Today's S&P 500, drawn across the foot of the hero. */
+function HeroChart({ index }: { index: MarketIndex | undefined }) {
+  if (!index || index.points.length < 2) return null;
+  const low = Math.min(...index.points);
+  const range = Math.max(...index.points) - low || 1;
+  const line = index.points
+    .map((value, position) => `${((position / (index.points.length - 1)) * 1000).toFixed(1)},${(82 - ((value - low) / range) * 72).toFixed(1)}`)
+    .join(" ");
+  return (
+    <div className="hero-chart">
+      <svg viewBox="0 0 1000 130" preserveAspectRatio="none" aria-hidden="true">
+        <polygon points={`0,130 ${line} 1000,130`} />
+        <polyline points={line} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <p>{index.name} today<b>{index.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b>{signedPercent(index.change_percent)}</p>
+    </div>
   );
 }
 
@@ -122,7 +138,7 @@ function MoverRow({ mover, onSelect }: { mover: MarketMover; onSelect: (ticker: 
     <li>
       <CompanyLink ticker={mover.ticker} onSelect={onSelect} className="mover">
         <CompanyLogo ticker={mover.ticker} name={mover.name} size="sm" alt="" />
-        <span className="mover-name"><strong>{mover.name}</strong><small>{mover.ticker}{mover.market_cap ? `, ${compactMoney(mover.market_cap)}` : ""}</small></span>
+        <span className="mover-name"><strong>{mover.name}</strong><small>{mover.ticker}</small></span>
         <span className="mover-price"><strong>{money(mover.price)}</strong><small className={`change ${changeTone(mover.change_percent)}`}>{signedPercent(mover.change_percent)}</small></span>
       </CompanyLink>
     </li>

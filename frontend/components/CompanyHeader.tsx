@@ -25,10 +25,8 @@ export function CompanyHeader({
   onRefresh: () => void;
   onGmeEasterEgg: () => void;
 }) {
-  const { company, quote, freshness } = analysis;
+  const { company, quote } = analysis;
   const gmeClicks = useRef<number[]>([]);
-  const stale = freshness?.page_status === "stale" || freshness?.page_status === "refreshing";
-  const status = refreshStatus?.message ?? (stale ? "Showing saved data while sources update." : "");
   const logo = <CompanyLogo ticker={company.ticker} name={company.name} size="lg" priority alt="" />;
 
   function handleGmeLogoClick() {
@@ -50,14 +48,13 @@ export function CompanyHeader({
           <p>
             <b>{company.ticker}</b> {[company.exchange, company.industry ?? company.sector].filter(Boolean).join(", ") || "SEC reporting company"}
           </p>
-          <div className="company-actions">
-            <WatchButton ticker={company.ticker} name={company.name} watchlist={watchlist} />
-            <button type="button" className="quiet-button" disabled={refreshing} onClick={onRefresh}>
-              <Renew size={16} aria-hidden="true" className={refreshing ? "spin" : undefined} />
-              {refreshing ? "Refreshing" : "Refresh"}
-            </button>
-            <span className="refresh-status" role="status">{status}</span>
-          </div>
+        </div>
+        <div className="company-actions">
+          <span className="refresh-status" role="status">{refreshStatus?.message}</span>
+          <WatchButton ticker={company.ticker} name={company.name} watchlist={watchlist} />
+          <button type="button" className="icon-button" disabled={refreshing} onClick={onRefresh} aria-label={refreshing ? "Refreshing" : "Refresh"} title="Refresh">
+            <Renew size={18} aria-hidden="true" className={refreshing ? "spin" : undefined} />
+          </button>
         </div>
         <div className="company-quote">
           <strong>{money(quote.price)}</strong>
@@ -66,7 +63,7 @@ export function CompanyHeader({
               {quote.change > 0 ? "+" : quote.change < 0 ? "\u2212" : ""}{money(Math.abs(quote.change))} ({signedPercent(quote.change_percent)}) today
             </span>
           )}
-          <small>As of {formatFreshnessTime(quote.as_of)}{quote.source_url && <>, <a href={quote.source_url} target="_blank" rel="noreferrer">{quote.provider.replace(/\s+delayed quote$/i, "")}</a></>}</small>
+          <small>Delayed, {formatFreshnessTime(quote.as_of)}</small>
         </div>
       </div>
     </header>

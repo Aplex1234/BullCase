@@ -28,6 +28,8 @@ export function ValueRuler({ price, bear, base, bull }: {
   const narrowLabels = spreadLabels(positions, 27);
   const start = position(marks[0].value);
   const end = position(marks[marks.length - 1].value);
+  const baseMark = marks.find((mark) => mark.key === "base");
+  const middle = baseMark ? position(baseMark.value) : (start + end) / 2;
   const pricePosition = position(price);
   const summary = `Today's price ${money(price)}. ${marks.map((mark) => `${mark.label} ${money(mark.value)}`).join(". ")}.`;
 
@@ -37,7 +39,8 @@ export function ValueRuler({ price, bear, base, bull }: {
         <span>Today</span><strong>{money(price)}</strong>
       </div>
       <div className="ruler-track">
-        <i className="ruler-range" style={{ left: `${start}%`, width: `${Math.max(end - start, 0.6)}%` }} />
+        <i className="ruler-range low" style={{ left: `${start}%`, width: `${middle - start}%` }} />
+        <i className="ruler-range high" style={{ left: `${middle}%`, width: `${end - middle}%` }} />
         {marks.map((mark) => <i key={mark.key} className={`ruler-tick ${mark.key}`} style={{ left: `${position(mark.value)}%` }} />)}
         <i className="ruler-now" style={{ left: `${pricePosition}%` }} />
       </div>
